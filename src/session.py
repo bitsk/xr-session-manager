@@ -15,6 +15,8 @@ import subprocess
 import time
 import uuid
 import re
+import shutil
+from vendor_logs import drain as drain_vendor_logs
 import pwd
 from controller_session import read_plan
 from desktop_owner import stop_desktop, restore_desktop
@@ -136,6 +138,15 @@ def cleanup(trial):
         if VIEWER and (data.get('viewer_restore', False) or data['viewer_before']) and subprocess.run(
                 ['systemctl', 'start', VIEWER]).returncode:
             errors.append('viewer_restore')
+    runtime_logs = Path(data.get('runtime_log_directory', '/nonexistent'))
+    if runtime_logs.parent == Path('/run/xr-runtime-logs') and runtime_logs.name == trial:
+        try:
+            drain_vendor_logs(data)
+            shutil.rmtree(runtime_logs)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            errors.append('runtime_log_cleanup: ' + str(error))
     data.update(cleanup_complete=True, cleanup_errors=errors, cleanup_pass=not errors,
                 cleanup_skipped=skipped,
                 runtime_errors=runtime_errors, runtime_pass=(not runtime_errors if tracking_started else None),
@@ -306,7 +317,7 @@ def start(seconds, gain, driver_directory=None, driver_sha256=None, controller_p
     for name in ('config', 'logs'):
         (directory / name).mkdir(mode=0o700)
     data['diagnostic_recording'] = diagnostic_recording()
-    runtime_logs = directory / ('logs' if data['diagnostic_recording']['XR_DIAGNOSTIC_LOGS'] == '1' else 'runtime-log-sink')
+    runtime_logs = Path('/run/xr-runtime-logs') / trial
     data['runtime_log_directory'] = str(runtime_logs)
     settings = json.loads(Path('/opt/mix-steamvr/settings.json').read_text())
     settings['steamvr'].update(startMonitorFromAppLaunch=False, startCompositorFromAppLaunch=True,
@@ -329,18 +340,21 @@ def start(seconds, gain, driver_directory=None, driver_sha256=None, controller_p
     (directory / 'openvrpaths.vrpath').write_text(json.dumps(paths, indent=2) + '\n')
     for path in directory.rglob('*'):
         os.chown(path, UID, GID)
-    if runtime_logs.name == 'runtime-log-sink':
-        # Vendor logging has no portable off API. Common log names drain to
-        # /dev/null; root ownership prevents unknown app names growing files.
-        # Create these AFTER chown traversal so /dev/null is never chowned.
-        runtime_logs.mkdir(mode=0o755)
+    # Vendor APIs require writable log paths even when diagnostics are off.
+    # Bound their private writes in RAM; only opt-in snapshots reach disk.
+    sink_root = Path('/run/xr-runtime-logs')
+    sink_root.mkdir(mode=0o755, exist_ok=True)
+    if sink_root.is_symlink(): raise RuntimeError('Unexpected runtime log root')
+    if not sink_root.is_mount():
+        run('mount', '-t', 'tmpfs', '-o', 'size=32M,mode=0755,nosuid,nodev,noexec', 'tmpfs', str(sink_root))
+    runtime_logs.mkdir(mode=0o700)
+    os.chown(runtime_logs, UID, GID)
+    if data['diagnostic_recording']['XR_DIAGNOSTIC_LOGS'] != '1':
         for name in ('vrserver.txt', 'vrcompositor.txt', 'vrmonitor.txt', 'vrsharedresourcemanager.txt',
                      'vrclient_vrcmd.txt', 'vrclient_pose-watch.txt', 'vrclient_vrwebhelper_main.txt',
                      'vrwebhelper_main.txt', 'vrclient_gamescope.txt', 'xrclient_xr-shell.txt',
-                     'vrclient_vrcompositor.txt', 'vrclient_vr-timing.txt'):
+                     'vrclient_vrcompositor.txt', 'vrclient_vr-timing.txt', 'vrstartup.txt', 'vrclient_vrstartup.txt'):
             (runtime_logs / name).symlink_to('/dev/null')
-        runtime_logs.chmod(0o555)
-
     CURRENT.parent.mkdir(mode=0o755, exist_ok=True)
     scene_lock = CURRENT.parent / (trial + '-scene.lock')
     scene_lock.touch(mode=0o644, exist_ok=False)

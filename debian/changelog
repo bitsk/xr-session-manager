@@ -1,3 +1,10 @@
+xr-session-manager (0.1.13) unstable; urgency=medium
+
+  * Keep vendor-required log opens in bounded RAM and preserve clean shutdown.
+  * Bound opt-in vendor snapshots and retain final error summaries.
+
+ -- bits <bigbits@hackx.cc>  Fri, 13 Nov 2026 18:28:41 +0800
+
 xr-session-manager (0.1.12) unstable; urgency=medium
 
   * Default diagnostic logs and raw recordings off with independent switches.

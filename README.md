@@ -60,3 +60,11 @@ startup grace are protected; any budget held by protected runs is reported in
 `/run/xr-retention-status.json`. Root-owned `/etc/xr/retention.json` can override
 roots and tighten limits. Journald is capped at 128 MiB persistent / 32 MiB
 volatile storage, seven days, reserving 2 GiB on the persistent filesystem.
+
+With logs off, known SteamVR log streams drain to `/dev/null`. Unknown application
+log names use a 32 MiB tmpfs fallback, discarded once per second and at session
+cleanup. This preserves vendor startup/shutdown without persistent log writes.
+
+With logs enabled, vendor streams still use the same 32 MiB tmpfs; up to 64
+streams are sampled into first/previous/current files of 256 KiB each. These
+diagnostic snapshots also stop below 2 GiB free space.

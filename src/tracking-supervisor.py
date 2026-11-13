@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import signal
+from vendor_logs import drain as drain_vendor_logs
 import subprocess
 import time
 import traceback
@@ -28,6 +29,7 @@ controller = ControllerSession(data, PREFIX)
 hands = HandSession(PROFILE)
 controls = Controls(PROFILE, data, hands)
 control_started = False
+next_runtime_log_discard = 0
 
 
 def stop(_number, _frame):
@@ -89,6 +91,9 @@ try:
             dict(os.environ, A081_QVR_TRACKING_SOCKET=data['raw_socket'], **controller_env, **hands.environment()))
     source_ended = None
     while producer.poll() is None and not stopping:
+        if time.monotonic() >= next_runtime_log_discard:
+            next_runtime_log_discard = time.monotonic() + 1
+            drain_vendor_logs(data)
         controller.check()
         if not control_started and observer_status.exists() and observer_status.stat().st_size:
             if hands.enabled and controls.preferences['hand_tracking_enabled']:

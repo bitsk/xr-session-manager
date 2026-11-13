@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import re
 import stat
 import subprocess
 import sys
@@ -44,6 +45,7 @@ storage_error = None
 next_space_check = 0
 recording = os.environ.get("XR_DIAGNOSTIC_LOGS") == "1"
 operational_events = []
+error_events = []
 journal = Path(str(a.log) + '.iio-save')
 try:
     while True:
@@ -51,6 +53,9 @@ try:
         line = stream.readline(65536)
         if not line: break
         total += len(line)
+        if len(line) <= 8192 and (re.search(rb"(?:^| )rc=-?[1-9][0-9]*(?: |$)", line) or line.startswith((b"ERROR", b"FATAL", b"Traceback"))):
+            error_events.append(line.decode("utf-8", errors="replace").strip())
+            error_events = error_events[-8:]
         if line.startswith((b"A081_QVR_OPENVR_RESULT", b"stage=imu_input_summary ", b"stage=imu-live exit=")) and len(line) <= 8192:
             operational_events.append(line.decode("utf-8", errors="replace").strip())
             operational_events = operational_events[-8:]
@@ -96,7 +101,7 @@ finally:
             'completed_segments': segments, 'current_segment_bytes': size,
             'discarded_bytes': discarded, 'storage_error': storage_error,
             'diagnostic_logs_enabled': os.environ.get('XR_DIAGNOSTIC_LOGS') == '1',
-            'operational_events': operational_events,
+            'operational_events': operational_events, 'error_events': error_events,
             'retention': 'first + previous + current; optional writes stop below 2 GiB free',
             'ended_monotonic_ns': time.monotonic_ns()}, indent=2) + '\n')
         temporary.replace(retention)
