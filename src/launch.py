@@ -23,7 +23,7 @@ if action == 'shutdown':
         env.update(json.loads(display.read_text()))
     # Ask the native runtime to release its graphics objects before systemd
     # signals any members of the owning cgroup (SIGTERM alone leaked DMA).
-    with (state / 'logs/native-shutdown.log').open('w') as log:
+    with open_log(state / 'logs/native-shutdown.log', env=env) as log:
         result = subprocess.run([str(STEAMVR / 'bin/linuxarm64/vrstartup'), '-shutdown'],
                                 env=env, timeout=12, stdout=log, stderr=subprocess.STDOUT)
     completed = False

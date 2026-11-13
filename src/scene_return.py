@@ -55,10 +55,9 @@ class SceneReturn:
                 self.idle_since = now
             elif now - self.idle_since >= 1:
                 ended = self.seen_pid
-                with (self.logs / ('scene-return-' + str(ended) + '.log')).open('w') as log:
-                    result = subprocess.run(
-                        [str(self.runtime / 'vrcmd'), '--showdashboard', 'valve.steam.gamepadui.main'],
-                        env=self.environment, timeout=8, stdout=log, stderr=subprocess.STDOUT)
+                result = subprocess.run(
+                    [str(self.runtime / 'vrcmd'), '--showdashboard', 'valve.steam.gamepadui.main'],
+                    env=self.environment, timeout=8, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 if result.returncode:
                     raise RuntimeError('Returning the dashboard failed: ' + str(result.returncode))
                 self.seen_pid = 0
