@@ -72,10 +72,14 @@ try:
     relay = spawn('relay', ['python3', str(PROGRAMS / 'relay.py'), '--source', data['raw_socket'],
                           '--output', data['public_socket'], '--seconds', '0' if data['seconds'] == 0 else '430'])
     raw_diagnostics = os.environ.get('XR_DIAGNOSTIC_RAW') == '1'
-    observer_status = raw / 'packets.bin' if raw_diagnostics else Path(data['producer_done'] + '-head-ready.json')
+    observer_status = Path(data['producer_done'] + '-head-ready.json')
     observer_status.unlink(missing_ok=True)
     observer = spawn('observer', ['/usr/bin/xr-head-observe', data['raw_socket'],
-                                  str(observer_status), '0' if data['seconds'] == 0 else '420'])
+                                  str(observer_status), '0' if data['seconds'] == 0 else '420'],
+                     dict(os.environ, XR_DIAGNOSTIC_RAW='0'))
+    if raw_diagnostics:
+        spawn('raw-recorder', ['/usr/bin/xr-head-observe', data['raw_socket'],
+                              str(raw / 'packets.bin'), '0' if data['seconds'] == 0 else '420'])
     producer = spawn('producer', ['python3', str(PROGRAMS / 'run-camera-rig.py'), str(tracking),
             '/usr/lib/aarch64-linux-gnu/xr/head-tracking/a081-qvr-stock-live-stream', '--timing',
             '--gate-seconds', str(data['seconds']), '--gain', str(data['gain_v4l2']),
@@ -129,6 +133,8 @@ finally:
     # stale samples also expire independently after the unchanged 100 ms gate.
     finish('relay', 3)
     Path(data['producer_done']).write_text(str(time.monotonic_ns()) + '\n')
+    if 'raw-recorder' in processes:
+        finish('raw-recorder', 3)
     observer = processes.get('observer')
     if observer is not None and observer.poll() is None:
         try:
