@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-from common import diagnostic_recording
 """Continuous native VR UI. Root owns lifecycle; graphics use the configured user."""
+from common import diagnostic_recording
 import argparse
 from contextlib import nullcontext
 from datetime import datetime, timezone
