@@ -1,3 +1,9 @@
+xr-session-manager (0.1.14) unstable; urgency=medium
+
+  * Share bounded diagnostic drains with native desktop components.
+
+ -- bits <bigbits@hackx.cc>  Fri, 13 Nov 2026 18:38:19 +0800
+
 xr-session-manager (0.1.13) unstable; urgency=medium
 
   * Keep vendor-required log opens in bounded RAM and preserve clean shutdown.

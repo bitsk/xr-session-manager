@@ -1,0 +1,2 @@
+src/bounded_run.py usr/lib/xr/diagnostics/
+src/log_pipe.py usr/lib/xr/diagnostics/
