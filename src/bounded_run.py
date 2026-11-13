@@ -15,11 +15,13 @@ p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--log', type=Path, required=True)
 p.add_argument('--limit-bytes', type=int, default=256 * 1024)
 p.add_argument('--stdin', action='store_true', help='drain inherited stdin without wrapping a process')
+p.add_argument('--detach', action='store_true', help='reparent a stdin sink before the caller execs a native child reaper')
 p.add_argument('--pass-fd', type=int, action='append', default=[])
 p.add_argument('command', nargs=argparse.REMAINDER)
 a = p.parse_args()
 if a.command and a.command[0] == '--': a.command.pop(0)
 assert (bool(a.command) != a.stdin) and a.log.is_absolute() and 65536 <= a.limit_bytes <= 1048576
+assert not a.detach or a.stdin
 assert not a.log.exists() and not a.log.is_symlink()
 first, previous = Path(str(a.log) + '.first'), Path(str(a.log) + '.previous')
 assert not first.exists() and not previous.exists()
@@ -29,6 +31,8 @@ if 'A081_QVR_CAMERA_STOP_FD' in os.environ:
     assert stop_fd >= 3 and stat.S_ISFIFO(os.fstat(stop_fd).st_mode)
     pass_fds.add(stop_fd)
 for fd in pass_fds: assert fd >= 3 and os.fstat(fd)
+if a.detach and os.fork():
+    os._exit(0)
 process = None if a.stdin else subprocess.Popen(a.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, pass_fds=tuple(pass_fds))
 stream = process.stdout if process else sys.stdin.buffer
 

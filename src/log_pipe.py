@@ -1,11 +1,22 @@
-"""Bound a native process stdout without changing its PID/lifecycle identity."""
+"""Bound native stdout without becoming a child its exit reaper waits for."""
+import os
 from pathlib import Path
 import subprocess
 
-_sinks = []
+
 def open_log(path, env=None):
-    sink = subprocess.Popen(['python3', str(Path(__file__).resolve().parent / 'bounded_run.py'),
-                             '--log', str(path), '--stdin'], stdin=subprocess.PIPE,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
-    _sinks.append(sink)
-    return sink.stdin
+    read_fd, write_fd = os.pipe()
+    try:
+        # The short launcher forks the reader and exits. A native main process
+        # such as Gamescope can then wait for its children without waiting for
+        # a reader which cannot see EOF until that same main process exits.
+        subprocess.run(['python3', str(Path(__file__).resolve().parent / 'bounded_run.py'),
+                        '--log', str(path), '--stdin', '--detach'], stdin=read_fd,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       env=env, check=True)
+    except BaseException:
+        os.close(write_fd)
+        raise
+    finally:
+        os.close(read_fd)
+    return os.fdopen(write_fd, 'wb')
