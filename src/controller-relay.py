@@ -90,7 +90,13 @@ def main():
                             not values[4] or not values[5] or values[8] > 1 or values[9] > 1 or
                             values[11] & (0xe0f0000f if v2 else ~0) or values[-1] & (0xffff0000 if v2 else ~0)):
                             raise ValueError('producer packet contract mismatch')
-                        if record: record.write(packet)
+                        if record:
+                            fs = os.fstatvfs(record.fileno())
+                            if record.tell() + len(packet) > 32 * 1024**2 or fs.f_bavail * fs.f_frsize < 2 * 1024**3:
+                                record.close(); record = None
+                            else:
+                                try: record.write(packet)
+                                except OSError: record.close(); record = None
                         packets += 1
                         for client in tuple(clients):
                             try:

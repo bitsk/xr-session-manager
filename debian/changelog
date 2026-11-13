@@ -1,3 +1,11 @@
+xr-session-manager (0.1.12) unstable; urgency=medium
+
+  * Default diagnostic logs and raw recordings off with independent switches.
+  * Bound log pipes and historical run storage; preserve active owners and IIO recovery.
+  * Use real IPC readiness instead of log parsing and discard normal vendor logs.
+
+ -- bits <bigbits@hackx.cc>  Fri, 13 Nov 2026 18:13:17 +0800
+
 xr-session-manager (0.1.11) unstable; urgency=medium
 
   * Load the exposure tuning table from its installed data package path.

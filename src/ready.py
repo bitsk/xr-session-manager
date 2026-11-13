@@ -3,6 +3,8 @@
 import atexit
 import fcntl
 import json
+import io
+from log_pipe import open_log
 import os
 from pathlib import Path
 import re
@@ -18,7 +20,7 @@ from scene_return import SceneReturn
 assert os.getuid() == UID
 data = current()
 state = Path(data['directory'])
-ready_log = (state / 'logs/ready-stdout.log').open('a', buffering=1)
+ready_log = io.TextIOWrapper(open_log(state / 'logs/ready-stdout.log'), encoding='utf-8', line_buffering=True)
 sys.stdout = ready_log
 sys.stderr = ready_log
 
@@ -92,17 +94,16 @@ logs = []
 
 
 def spawn(name, args, child_env=vr_env, cwd=runtime):
-    log = (state / 'logs' / (name + '-stdout.log')).open('w')
-    logs.append(log)
     if name == 'pose-watch':
-        log.close()
-        logs.remove(log)
-        (state / 'logs' / (name + '-stdout.log')).unlink()
         args = ['python3', str(PROGRAMS / 'bounded_run.py'), '--log',
                 str(state / 'logs' / (name + '-stdout.log')), '--', *args]
         process = subprocess.Popen(args, cwd=cwd, env=child_env)
     else:
-        process = subprocess.Popen(args, cwd=cwd, env=child_env, stdout=log, stderr=subprocess.STDOUT)
+        # VRServer readiness depends on its actual PID, so wrap only the log fd.
+        log = open_log(state / 'logs' / (name + '-stdout.log'))
+        try:
+            process = subprocess.Popen(args, cwd=cwd, env=child_env, stdout=log, stderr=subprocess.STDOUT)
+        finally: log.close()
     children[name] = process
     if name in ('pose-watch', 'scene'):
         (state / (name + '-started.json')).write_text(json.dumps({
@@ -127,7 +128,10 @@ server_log = state / 'logs/vrserver.txt'
 while time.monotonic() < deadline:
     if server.poll() is not None:
         raise RuntimeError('Native server exited before IPC readiness')
-    if server_log.exists() and f'CreatePipe(VR_ServerPipe_{server.pid}) bound' in server_log.read_text():
+    # Observe the real listening IPC endpoint, independent of diagnostic logs.
+    endpoint = f'@/steamvr/VR_ServerPipe_{server.pid}'
+    if any(len(fields) >= 8 and fields[3] == '00010000' and fields[-1] == endpoint
+           for fields in (line.split() for line in Path('/proc/net/unix').read_text().splitlines())):
         break
     time.sleep(0.1)
 else:

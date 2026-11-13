@@ -164,10 +164,10 @@ class ControllerSession:
         self.result = {'started': False, 'physical_position_accepted': False}
 
     def spawn(self, name, argv, pass_fds=()):
-        log = (Path(self.data['raw']) / ('controller-' + name + '.log')).open('wb')
-        self.logs.append(log)
-        process = subprocess.Popen(argv, pass_fds=pass_fds, stdout=log, stderr=subprocess.STDOUT,
-                                   start_new_session=True)
+        command = ['python3', str(Path(__file__).resolve().parent / 'bounded_run.py'),
+                   '--log', str(Path(self.data['raw']) / ('controller-' + name + '.log'))]
+        for fd in pass_fds: command += ['--pass-fd', str(fd)]
+        process = subprocess.Popen(command + ['--', *argv], pass_fds=pass_fds, start_new_session=True)
         self.processes[name] = process
         self.result.setdefault('owned_process_groups', {})[name] = process.pid
         return process
@@ -210,12 +210,15 @@ class ControllerSession:
                 '--directory', str(directory), '--input-fd', str(read_fd), '--seconds', '0']
             # Continuous operation publishes live packets without an unbounded
             # raw recording. Bounded validation retains its full packet log.
-            if self.data['seconds']:
+            if os.environ.get('XR_DIAGNOSTIC_RAW') == '1':
                 relay += ['--record', str(Path(self.data['raw']) / 'controller-packets.bin')]
             self.spawn('relay', relay, (read_fd,))
             substitutions = {'{packet_fd}': str(write_fd),
                              '{snapshot_directory}': str(Path(self.data['raw']) / 'controller-sdk-frames')}
             argv = [substitutions.get(value, value) for value in self.plan['producer_argv']]
+            if os.environ.get('XR_DIAGNOSTIC_RAW') != '1' and '--snapshot-dir' in argv:
+                index = argv.index('--snapshot-dir')
+                del argv[index:index + 2]
             self.spawn('sdk', argv, (write_fd,))
         finally:
             os.close(read_fd); os.close(write_fd)

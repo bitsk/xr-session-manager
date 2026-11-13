@@ -44,6 +44,11 @@ passthrough_mode = os.environ.get('A081_PASSTHROUGH', '0')
 if passthrough_mode not in ('0', '1'):
     parser.error('A081_PASSTHROUGH must be 0 or 1')
 
+diagnostic_logs = os.environ.get('XR_DIAGNOSTIC_LOGS') == '1'
+
+def open_text_log(path):
+    return path.open('w') if diagnostic_logs else open(os.devnull, 'w')
+
 startup_ae = os.environ.get('A081_QVR_STARTUP_AE', '')
 if startup_ae not in ('', 'stock-ov7251'):
     parser.error('Unknown startup AE policy')
@@ -190,7 +195,7 @@ result['qcft_requested'] = args.timing
 result['camera_ownership'] = dict(media_device=media_device,
     device_nodes={f'{os.major(dev)}:{os.minor(dev)}': names for dev, names in camera_devices.items()},
     owners_before=camera_owners_before)
-(out / 'graph-preflight.txt').write_text(initial_graph)
+if diagnostic_logs: (out / 'graph-preflight.txt').write_text(initial_graph)
 (out / 'camera-ownership-before.json').write_text(json.dumps(result['camera_ownership'], indent=2) + '\n')
 result['original_visual_requested'] = visual
 result['gate_seconds'] = args.gate_seconds
@@ -228,7 +233,7 @@ def run(argv):
 
 def record(name, argv):
     value = run(argv)
-    (out / name).write_text(value)
+    if diagnostic_logs: (out / name).write_text(value)
     return value
 
 
@@ -343,6 +348,9 @@ def preconverge_tracking():
                         fixed_gain_v4l2=gain, fixed_nominal_linear_gain=gain / 16.0)
         epoch = out / f'ae-{attempt:02d}'
         epoch.mkdir()
+        # AE needs two transient pixel buffers, not a persistent raw archive.
+        ae_images = tempfile.TemporaryDirectory(prefix='xr-ae-', dir='/run')
+        image_dir = Path(ae_images.name)
         marker = epoch / 'gate-raised'
         read_fd, write_fd = os.pipe()
         phase_capture = None
@@ -350,7 +358,7 @@ def preconverge_tracking():
         phase_handles = []
         try:
             for slot in slots:
-                handle = (epoch / f"slot{slot['id']}-barrier.log").open('w')
+                handle = open_text_log(epoch / f"slot{slot['id']}-barrier.log")
                 phase_handles.append(handle)
                 phase_watchers.append(subprocess.Popen(['stdbuf', '-oL', '-eL', 'v4l2-ctl',
                     '-d', slot['csid_subdev'], '--wait-for-event=frame_sync', '--verbose'],
@@ -358,11 +366,11 @@ def preconverge_tracking():
             time.sleep(.15)
             assert all(p.poll() is None for p in phase_watchers)
             phase_env = dict(os.environ, A081_QVR_CAMERA_NODES=','.join(s['video'] for s in slots),
-                A081_QVR_OUTPUT_DIR=str(epoch), A081_QVR_CAMERA_STOP_FD=str(read_fd),
+                A081_QVR_OUTPUT_DIR=str(image_dir), A081_QVR_CAMERA_STOP_FD=str(read_fd),
                 A081_CAMERA_AE_GATE_FILE=str(marker))
             phase_env.pop('A081_QVR_CAMERA_TIMING_NODES', None)
             phase_env.pop('A081_QVR_CONTINUOUS', None)
-            handle = (epoch / 'capture.log').open('w')
+            handle = open_text_log(epoch / 'capture.log')
             phase_handles.append(handle)
             phase_capture = subprocess.Popen([str(executable), '--camera-capture'], env=phase_env,
                 pass_fds=(read_fd,), stdout=handle, stderr=subprocess.STDOUT, start_new_session=True)
@@ -376,7 +384,7 @@ def preconverge_tracking():
                 time.sleep(.002)
             request.set_value(144, Value.ACTIVE)
             marker.write_text(str(time.clock_gettime_ns(time.CLOCK_BOOTTIME)))
-            images = [epoch / f'camera-slot{i}-first.y8' for i in range(2)]
+            images = [image_dir / f'camera-slot{i}-first.y8' for i in range(2)]
             while not all(p.exists() and p.stat().st_size == 640 * 480 for p in images):
                 if stop_requested:
                     raise StopRequested()
@@ -384,6 +392,7 @@ def preconverge_tracking():
                 if time.monotonic() > deadline:
                     raise TimeoutError('Startup AE fresh pixel timeout')
                 time.sleep(.01)
+            luma, eye_means = stereo_luma(*(p.read_bytes() for p in images))
         finally:
             phase_cleanup_errors = []
             def phase_cleanup(name, action):
@@ -423,11 +432,11 @@ def preconverge_tracking():
                 phase_cleanup(f'log_{index}', handle.close)
             phase_cleanup('pipe_read_close', lambda: os.close(read_fd))
             phase_cleanup('pipe_write_close', lambda: os.close(write_fd))
+            phase_cleanup('ae_images_remove', ae_images.cleanup)
             if phase_cleanup_errors:
                 result['startup_ae'].setdefault('cleanup_errors', []).extend(phase_cleanup_errors)
                 raise RuntimeError('Startup AE cleanup failed: ' + '; '.join(phase_cleanup_errors))
         assert phase_capture.returncode == 0, ('Startup AE capture failed', epoch)
-        luma, eye_means = stereo_luma(*(p.read_bytes() for p in images))
         next_setting = ae.update(luma, 1)
         rounds.append(dict(**setting, exposure_lines=lines, gain_v4l2=gain,
             actual_exposure_ns=slots[0]['fixed_nominal_exposure_ns'], eye_luma=eye_means,
@@ -562,7 +571,7 @@ try:
             anchor_source='four_matched_real_QCFT_SOFs_in_capture_owner',
             period_source='consecutive_real_QCFT_SOFs', optical_phase_verified=False)
     for slot in slots:
-        log = (out / f"slot{slot['id']}-first-event.log").open('w')
+        log = open_text_log(out / f"slot{slot['id']}-first-event.log")
         handles.append(log)
         watchers[slot['id']] = subprocess.Popen(['stdbuf', '-oL', '-eL', 'v4l2-ctl', '-d',
             slot['csid_subdev'], '--wait-for-event=frame_sync', '--verbose'], stdout=log, stderr=subprocess.STDOUT)
@@ -571,7 +580,7 @@ try:
     if args.controller_helper:
         # Observe the actual radio while camera-active/gate signals are live,
         # not only after the rig has returned the MCU to its idle condition.
-        log = (out / 'controller.log').open('w')
+        log = open_text_log(out / 'controller.log')
         handles.append(log)
         controller = subprocess.Popen(['bash', str(args.controller_runner), str(base),
             str(args.controller_helper)], stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -609,8 +618,6 @@ try:
         os.chown(export_dir, 0, int(os.environ.get('A081_PASSTHROUGH_READER_GID', '1000')))
         export_dir.chmod(0o750)
         env['A081_PASSTHROUGH_EXPORT_DIRECTORY'] = str(export_dir)
-    log = (out / 'capture.log').open('w')
-    handles.append(log)
     command = [str(executable), '--camera-capture']
     if visual:
         env.update(A081_QVR_VISUAL='qcft', A081_QVR_CVP_MODE='disabled', A081_QVR_IMU_HZ='500',
@@ -618,8 +625,8 @@ try:
                    A081_QVR_CALIBRATION=str(base / 'input-config/calibration.xml'))
         command = ['bash', str(args.cdsp_runner), str(base), 'imu-live',
                    str(args.cdsp_daemon), str(args.visual_plugin)]
-    capture = subprocess.Popen(command, env=env, pass_fds=(stop_read,),
-                               stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    command = ['python3', str(PROGRAMS / 'bounded_run.py'), '--log', str(out / 'capture.log'), '--', *command]
+    capture = subprocess.Popen(command, env=env, pass_fds=(stop_read,), start_new_session=True)
     os.close(stop_read)
     stop_read = -1
     event('capture_started')
@@ -777,16 +784,22 @@ finally:
     cleanup_step('media_links_reset', lambda: run(['media-ctl', '-r']))
     cleanup_step('dmesg_after', lambda: record('dmesg-after.txt', ['dmesg']))
     cleanup_step('graph_after', lambda: record('graph-after.txt', ['media-ctl', '-p']))
-    cleanup_step('gpio_after', lambda: (out / 'gpio-after.txt').write_text(Path('/sys/kernel/debug/gpio').read_text()))
+    if diagnostic_logs: cleanup_step('gpio_after', lambda: (out / 'gpio-after.txt').write_text(Path('/sys/kernel/debug/gpio').read_text()))
     if visual and capture:
         def collect_visual_result():
-            log_text = (out / 'capture.log').read_text(errors='replace')
+            log_text = '\n'.join(p.read_text(errors='replace') for p in
+                [out / 'capture.log.first', out / 'capture.log.previous', out / 'capture.log'] if p.exists())
+            retained = out / 'capture.log.retention.json'
+            if retained.exists(): log_text += '\n' + '\n'.join(json.loads(retained.read_text()).get('operational_events', []))
             found = re.search(r'^stage=imu-live exit=\d+ client_exit=\d+ logs=(\S+)$', log_text, re.M)
             if found:
                 dsp_logs = Path(found[1])
                 assert dsp_logs.is_relative_to(base / 'runs')
                 result['dsp_logs'] = str(dsp_logs)
-                client = (dsp_logs / 'client.log').read_text(errors='replace')
+                client_path = dsp_logs / 'client.log'
+                client = client_path.read_text(errors='replace') if client_path.exists() else ''
+                retained = dsp_logs / 'client.log.retention.json'
+                if retained.exists(): client += '\n' + '\n'.join(json.loads(retained.read_text()).get('operational_events', []))
                 summaries = re.findall(r'^stage=imu_input_summary .*?camera_rpc_success=(\d+)', client, re.M)
                 assert summaries, 'Missing final real camera RPC counter'
                 result['qvr_submissions'] = int(summaries[-1])

@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+from log_pipe import open_log
 from common import PROGRAMS
 from common import current, environment, PREFIX, selected_gamescope, UID, STEAMVR, SYSTEM_ICD, SCENE
 
@@ -40,15 +41,11 @@ if action == 'shutdown':
     raise SystemExit(result.returncode or (0 if completed else 1))
 if action != 'start':
     raise SystemExit('Expected start or shutdown')
-# PAM can move this process to a login scope, outside the service's journal
-# filter. Keep the real exec'd Gamescope output in this trial without adding
-# another process or changing the pinned main PID used during shutdown.
-output = os.open(state / 'logs/gamescope-stdout.log', os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-try:
-    os.dup2(output, 1)
-    os.dup2(output, 2)
-finally:
-    os.close(output)
+# Keep the native main PID unchanged; a pipe sink bounds its text output.
+output = open_log(state / 'logs/gamescope-stdout.log')
+os.dup2(output.fileno(), 1)
+os.dup2(output.fileno(), 2)
+output.close()
 if not os.environ.get('XDG_SESSION_ID'):
     raise RuntimeError('A PAM/logind login session is required')
 for name in ('DISPLAY', 'WAYLAND_DISPLAY', 'GAMESCOPE_WAYLAND_DISPLAY'):

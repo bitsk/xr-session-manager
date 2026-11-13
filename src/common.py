@@ -112,6 +112,19 @@ def current():
     return data
 
 
+def diagnostic_recording():
+    path = Path('/etc/xr/recording.env')
+    values = {'XR_DIAGNOSTIC_LOGS': '0', 'XR_DIAGNOSTIC_RAW': '0'}
+    if path.exists():
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise RuntimeError('Recording switches must be root-owned')
+        for line in path.read_text().splitlines():
+            key, _, value = line.partition('=')
+            if key in values and value in ('0', '1'): values[key] = value
+    return values
+
+
 def environment(data):
     env = dict(os.environ)
     for name in ('LD_PRELOAD', 'VR_DRIVER_PATH', 'STEAMVR_VRENV', 'VK_ICD_FILENAMES',
@@ -123,19 +136,20 @@ def environment(data):
         'HOME': str(SESSION_HOME), 'VR_OVERRIDE': str(STEAMVR),
         'STEAMVR_TOOLSDIR': str(STEAMVR),
         'VR_PATHREG_OVERRIDE': str(state / 'openvrpaths.vrpath'),
-        'VR_CONFIG_PATH': str(state / 'config'), 'VR_LOG_PATH': str(state / 'logs'),
+        'VR_CONFIG_PATH': str(state / 'config'), 'VR_LOG_PATH': data.get('runtime_log_directory', str(state / 'logs')),
         'LD_LIBRARY_PATH': RUNTIME_LIBRARY_PATH,
         'VRCOMPOSITOR_LD_LIBRARY_PATH': RUNTIME_LIBRARY_PATH,
         'A081_BRINGUP': '1', 'A081_TRACKING_SOURCE': 'qvr-pose', 'A081_STEAMVR_EXTENDED': '0',
         'A081_QVR_POSE_PROFILE': 'android-portrait-v1',
         'A081_QVR_TRACKING_SOCKET': data['public_socket'],
-        'XRT_COMPOSITOR_SCALE_PERCENTAGE': '100', 'XRT_LOG': 'info',
+        'XRT_COMPOSITOR_SCALE_PERCENTAGE': '100', 'XRT_LOG': 'info' if data.get('diagnostic_recording', {}).get('XR_DIAGNOSTIC_LOGS') == '1' else 'warn',
         'VK_DRIVER_FILES': KMS_ICD,
         'TU_A081_KMS_DEVICE': data['kms_device'], 'MESA_LOADER_DRIVER_OVERRIDE': 'zink',
         'QT_QPA_PLATFORM': 'xcb', 'XDG_RUNTIME_DIR': '/run/user/' + str(UID),
         'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/run/user/' + str(UID) + '/bus',
         'MIX_VR_SHELL_TRIAL': data['trial'],
     })
+    env.update(data.get('diagnostic_recording', diagnostic_recording()))
     env['XR_SESSION_CONTROLS_FILE'] = '/run/xr-session/controls.json'
     env['XR_INPUT_STATUS_FILE'] = '/run/user/' + str(UID) + '/xr-input-status.json'
     env['XR_SCENE_CONTROLS_STATUS_FILE'] = '/run/user/' + str(UID) + '/xr-scene-controls.json'

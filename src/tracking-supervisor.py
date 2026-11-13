@@ -40,9 +40,8 @@ signal.signal(signal.SIGINT, stop)
 
 
 def spawn(name, argv, env=None):
-    log = (raw / (name + '.log')).open('w')
-    logs.append(log)
-    process = subprocess.Popen(argv, env=env, stdout=log, stderr=subprocess.STDOUT)
+    command = ['python3', str(PROGRAMS / 'bounded_run.py'), '--log', str(raw / (name + '.log')), '--', *argv]
+    process = subprocess.Popen(command, env=env)
     processes[name] = process
     return process
 
@@ -72,10 +71,13 @@ try:
     result['controllers_started'] = controller.result['started']
     relay = spawn('relay', ['python3', str(PROGRAMS / 'relay.py'), '--source', data['raw_socket'],
                           '--output', data['public_socket'], '--seconds', '0' if data['seconds'] == 0 else '430'])
-    observer = spawn('observer', [str(tracking / 'a081-tracking-observe'), data['raw_socket'],
-                                  str(raw / 'packets.bin'), '0' if data['seconds'] == 0 else '420'])
+    raw_diagnostics = os.environ.get('XR_DIAGNOSTIC_RAW') == '1'
+    observer_status = raw / 'packets.bin' if raw_diagnostics else Path(data['producer_done'] + '-head-ready.json')
+    observer_status.unlink(missing_ok=True)
+    observer = spawn('observer', ['/usr/bin/xr-head-observe', data['raw_socket'],
+                                  str(observer_status), '0' if data['seconds'] == 0 else '420'])
     producer = spawn('producer', ['python3', str(PROGRAMS / 'run-camera-rig.py'), str(tracking),
-            str(tracking / 'a081-qvr-stock-live-stream'), '--timing',
+            '/usr/lib/aarch64-linux-gnu/xr/head-tracking/a081-qvr-stock-live-stream', '--timing',
             '--gate-seconds', str(data['seconds']), '--gain', str(data['gain_v4l2']),
             '--visual-plugin', str(head_plugin),
             '--cdsp-runner', str(PROGRAMS / 'run-cdsp.sh'),
@@ -84,7 +86,7 @@ try:
     source_ended = None
     while producer.poll() is None and not stopping:
         controller.check()
-        if not control_started and (raw / 'packets.bin').exists() and (raw / 'packets.bin').stat().st_size:
+        if not control_started and observer_status.exists() and observer_status.stat().st_size:
             if hands.enabled and controls.preferences['hand_tracking_enabled']:
                 try: hands.start()
                 except Exception as error:

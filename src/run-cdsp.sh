@@ -114,6 +114,7 @@ set -e
 if [[ "$stage" == imu-live ]]; then
     journal_log="$logdir/client.log"
     [[ ! -e "$logdir/client.log.first" ]] || journal_log="$logdir/client.log.first"
+    [[ ! -e "$logdir/client.log.iio-save" ]] || journal_log="$logdir/client.log.iio-save"
     if python3 - "$journal_log" >"$logdir/iio-restore.log" 2>&1 <<'PY'
 import fcntl, os, re, shlex, sys
 from pathlib import Path
@@ -178,5 +179,7 @@ else
     rc=1
 fi
 printf 'stage=%s exit=%d client_exit=%d logs=%s\n' "$stage" "$rc" "$client_rc" "$logdir"
+if [[ ${XR_DIAGNOSTIC_LOGS:-0} == 1 ]]; then
 grep -E '^stage=(open|driver_version|init|tracker_version|health_|share_|request_unmap64|deinit|close|plugin_exit|xml_|iio_|imu_|ring_|set_ring|enable_position|sensor_orientation|qtimer|start|stop|external_sensor|camera_|pose_|dl_)' "$logdir/client.log" || true
+fi
 exit "$rc"

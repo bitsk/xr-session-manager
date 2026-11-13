@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from common import diagnostic_recording
 """Continuous native VR UI. Root owns lifecycle; graphics use the configured user."""
 import argparse
 from contextlib import nullcontext
@@ -103,8 +104,9 @@ def cleanup(trial):
     retention = Path(str(probe_log) + '.retention.json')
     pose_watch_started = ((Path(data['directory']) / 'pose-watch-started.json').exists() or
                           probe_log.exists() or retention.exists())
-    data['pose_watch_result'] = [line for line in probe_log.read_text().splitlines()
-                                if line.startswith('A081_QVR_OPENVR_RESULT')] if probe_log.exists() else []
+    probe_events = json.loads(retention.read_text()).get('operational_events', []) if retention.exists() else []
+    if probe_log.exists(): probe_events += probe_log.read_text().splitlines()
+    data['pose_watch_result'] = [line for line in probe_events if line.startswith('A081_QVR_OPENVR_RESULT')]
     if pose_watch_started and (not data['pose_watch_result'] or not data['pose_watch_result'][-1].endswith('pass=1')):
         validation_errors.append('pose_watch')
     data['pose_watch_retention'] = json.loads(retention.read_text()) if retention.exists() else None
@@ -207,8 +209,8 @@ def shutdown():
     retention = Path(str(probe_log) + '.retention.json')
     deadline = time.monotonic() + 4
     while time.monotonic() < deadline:
-        if (probe_log.exists() and 'A081_QVR_OPENVR_RESULT' in probe_log.read_text() and retention.exists()
-                and json.loads(retention.read_text()).get('exit') in (0, 8)):
+        status = json.loads(retention.read_text()) if retention.exists() else {}
+        if status.get('exit') in (0, 8) and any(line.startswith('A081_QVR_OPENVR_RESULT') for line in status.get('operational_events', [])):
             break
         time.sleep(0.1)
     run('runuser', '-u', USER, '--', 'python3', str(PROGRAMS / 'launch.py'), 'shutdown')
@@ -303,6 +305,9 @@ def start(seconds, gain, driver_directory=None, driver_sha256=None, controller_p
         os.chown(parent, UID, GID)
     for name in ('config', 'logs'):
         (directory / name).mkdir(mode=0o700)
+    data['diagnostic_recording'] = diagnostic_recording()
+    runtime_logs = directory / ('logs' if data['diagnostic_recording']['XR_DIAGNOSTIC_LOGS'] == '1' else 'runtime-log-sink')
+    data['runtime_log_directory'] = str(runtime_logs)
     settings = json.loads(Path('/opt/mix-steamvr/settings.json').read_text())
     settings['steamvr'].update(startMonitorFromAppLaunch=False, startCompositorFromAppLaunch=True,
                                startDashboardFromAppLaunch=SCENE['mode'] == 'steam',
@@ -319,11 +324,23 @@ def start(seconds, gain, driver_directory=None, driver_sha256=None, controller_p
     settings.setdefault('power', {}).update(turnOffScreensTimeout=1800.0, pauseCompositorOnStandby=False)
     (directory / 'config/steamvr.vrsettings').write_text(json.dumps(settings, indent=2) + '\n')
     paths = {'version': 1, 'jsonid': 'vrpathreg', 'runtime': [str(STEAMVR)],
-             'config': [str(directory / 'config')], 'log': [str(directory / 'logs')],
+             'config': [str(directory / 'config')], 'log': [str(runtime_logs)],
              'external_drivers': [driver['directory']]}
     (directory / 'openvrpaths.vrpath').write_text(json.dumps(paths, indent=2) + '\n')
     for path in directory.rglob('*'):
         os.chown(path, UID, GID)
+    if runtime_logs.name == 'runtime-log-sink':
+        # Vendor logging has no portable off API. Common log names drain to
+        # /dev/null; root ownership prevents unknown app names growing files.
+        # Create these AFTER chown traversal so /dev/null is never chowned.
+        runtime_logs.mkdir(mode=0o755)
+        for name in ('vrserver.txt', 'vrcompositor.txt', 'vrmonitor.txt', 'vrsharedresourcemanager.txt',
+                     'vrclient_vrcmd.txt', 'vrclient_pose-watch.txt', 'vrclient_vrwebhelper_main.txt',
+                     'vrwebhelper_main.txt', 'vrclient_gamescope.txt', 'xrclient_xr-shell.txt',
+                     'vrclient_vrcompositor.txt', 'vrclient_vr-timing.txt'):
+            (runtime_logs / name).symlink_to('/dev/null')
+        runtime_logs.chmod(0o555)
+
     CURRENT.parent.mkdir(mode=0o755, exist_ok=True)
     scene_lock = CURRENT.parent / (trial + '-scene.lock')
     scene_lock.touch(mode=0o644, exist_ok=False)
@@ -368,6 +385,7 @@ PAMName=login
 WorkingDirectory={SESSION_HOME}
 Environment=HOME={SESSION_HOME}
 Environment=QIYU_VR_SESSION_PROFILE={PROFILE.get('_path', '')}
+EnvironmentFile=-/etc/xr/recording.env
 Environment=XDG_SESSION_TYPE=wayland
 Environment=XDG_SESSION_CLASS=user
 Environment=XDG_SEAT=seat0
@@ -387,6 +405,7 @@ StandardOutput=journal
 StandardError=journal
 AmbientCapabilities=CAP_SYS_NICE
 LimitRTPRIO=95
+LimitCORE=0
 KillMode=mixed
 TimeoutStopSec={210 if SCENE['mode'] == 'command' else 150}
 RuntimeMaxSec={seconds + 145 if seconds else 'infinity'}
@@ -403,13 +422,16 @@ Description=Real MIX QVR camera IMU producer and restricted relay
 Type=simple
 WorkingDirectory={PREFIX}
 Environment=QIYU_VR_SESSION_PROFILE={PROFILE.get('_path', '')}
+EnvironmentFile=-/etc/xr/recording.env
 ExecStart=/usr/bin/python3 {PROGRAMS}/tracking-supervisor.py
 KillMode=mixed
 TimeoutStopSec=95
 RuntimeMaxSec={seconds + 130 if seconds else 'infinity'}
 Restart=no
-StandardOutput=append:{raw}/supervisor.log
-StandardError=append:{raw}/supervisor.log
+StandardOutput=journal
+StandardError=journal
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=200
 ''')
         run('systemctl', 'daemon-reload')
         data['tracking_start_requested'] = True

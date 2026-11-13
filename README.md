@@ -38,3 +38,25 @@ src/ 导自已发布的 controller-production-runtime 会话包，integration/ �
 现有追踪监督器提供 `/run/xr-session/controls.sock` 的 seqpacket 控制接口，核对对端身份后接受活动账户的偏好修改。`xr-session controls get` 读取状态；`xr-session controls set input_mode auto` 选择 `auto`、`controllers` 或 `hands`。`hand_tracking_enabled`、`passthrough_enabled`、`double_tap_enabled` 接受 JSON 布尔值。偏好保存在 `/etc/xr/session-controls.json`，发布状态在 `/run/xr-session/controls.json`。
 
 手输入开关只管理已有独立消费者，保留头部相机所有权。透视开关控制 Shell 的读取与显示；相机仍由共同生产者统一管理。双敲检测复用既有头部 IMU 数据流，转发器允许 root 会话消费者和活动桌面账户。`double_tap_ready` 和 `double_tap_imu_samples` 区分开关状态与实际数据到达。默认关闭，阈值仍需真人验证。配置可用、源画面到达、渲染生效是不同状态，控制中心显示实际观察到的状态。
+
+## Recording storage policy
+
+Normal sessions validate and relay live sensor data without saving raw head
+packets, QCFT archives, camera snapshots or pose-ring dumps. Startup exposure
+control uses temporary images in `/run` and removes them after the calculation.
+Set `XR_DIAGNOSTIC_RAW=1` explicitly for a diagnostic producer; QCFT archives stop
+at 8 MiB per camera and head/controller packet archives at 32 MiB. Recording
+stops when less than 2 GiB remains; live tracking continues.
+
+Diagnostic text logs are **off by default**. Use `sudo xr-session recording --logs on`
+and independently `--raw on` only for an explicit diagnostic session. Inspect with
+`xr-session recording`; disable both with `sudo xr-session recording --logs off --raw off`.
+Changes apply after the normal XR session restart. Operational exit results and
+IIO recovery state remain available while text logs are off. When enabled, text log pipes retain first/previous/current segments of at most 256 KiB each.
+IIO restore state is kept separately from optional logs. `xr-retention.timer`
+checks once a minute: at most eight completed run directories, seven days and
+512 MiB total across the managed roots. Live processes, mounts and a two-minute
+startup grace are protected; any budget held by protected runs is reported in
+`/run/xr-retention-status.json`. Root-owned `/etc/xr/retention.json` can override
+roots and tighten limits. Journald is capped at 128 MiB persistent / 32 MiB
+volatile storage, seven days, reserving 2 GiB on the persistent filesystem.

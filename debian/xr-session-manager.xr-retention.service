@@ -1,0 +1,9 @@
+[Unit]
+Description=Bound historical XR session records and preserve active owners
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/lib/xr/session-manager/retention.py --apply
+Nice=19
+IOSchedulingClass=idle
+NoNewPrivileges=yes
