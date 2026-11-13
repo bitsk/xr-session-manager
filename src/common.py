@@ -142,6 +142,7 @@ def environment(data):
         'A081_BRINGUP': '1', 'A081_TRACKING_SOURCE': 'qvr-pose', 'A081_STEAMVR_EXTENDED': '0',
         'A081_QVR_POSE_PROFILE': 'android-portrait-v1',
         'A081_QVR_TRACKING_SOCKET': data['public_socket'],
+        'A081_QVR_IMU_HISTORY': data['producer_done'] + '.imu',
         'XRT_COMPOSITOR_SCALE_PERCENTAGE': '100', 'XRT_LOG': 'info' if data.get('diagnostic_recording', {}).get('XR_DIAGNOSTIC_LOGS') == '1' else 'warn',
         'VK_DRIVER_FILES': KMS_ICD,
         'TU_A081_KMS_DEVICE': data['kms_device'], 'MESA_LOADER_DRIVER_OVERRIDE': 'zink',

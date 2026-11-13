@@ -10,7 +10,7 @@ import subprocess
 import time
 import traceback
 from common import PROGRAMS
-from common import PREFIX, UNIT, current, PROFILE
+from common import PREFIX, UNIT, current, PROFILE, GID
 from hand_session import HandSession
 from xr_controls import Controls
 from controller_session import ControllerSession
@@ -88,7 +88,9 @@ try:
             '--visual-plugin', str(head_plugin),
             '--cdsp-runner', str(PROGRAMS / 'run-cdsp.sh'),
             '--cdsp-daemon', str(tracking / 'hexagonrpcd-a081')],
-            dict(os.environ, A081_QVR_TRACKING_SOCKET=data['raw_socket'], **controller_env, **hands.environment()))
+            dict(os.environ, A081_QVR_TRACKING_SOCKET=data['raw_socket'],
+                 A081_QVR_IMU_HISTORY=data['producer_done'] + '.imu',
+                 A081_QVR_IMU_READER_GID=str(GID), **controller_env, **hands.environment()))
     source_ended = None
     while producer.poll() is None and not stopping:
         if time.monotonic() >= next_runtime_log_discard:

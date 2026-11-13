@@ -1,3 +1,9 @@
+xr-session-manager (0.1.15) unstable; urgency=medium
+
+  * Connect the shared live IMU history to the existing native head driver.
+
+ -- bits <bigbits@hackx.cc>  Fri, 13 Nov 2026 19:14:26 +0800
+
 xr-session-manager (0.1.14) unstable; urgency=medium
 
   * Share bounded diagnostic drains with native desktop components.
