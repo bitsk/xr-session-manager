@@ -8,6 +8,7 @@ Run only inside the coordinator-owned hardware window.
 """
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -117,6 +118,16 @@ if args.controller_helper:
     args.controller_helper = args.controller_helper.resolve()
     args.controller_runner = args.controller_runner.resolve()
     assert args.controller_helper.is_file() and args.controller_runner.is_file()
+
+head = PROFILE.get('head_tracking')
+if visual and head:
+    for name in ('config', 'calibration'):
+        path = Path(head[name])
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError('Head XML must be a root-owned private import')
+        if hashlib.sha256(path.read_bytes()).hexdigest() != head[name + '_sha256']:
+            raise ValueError('Head XML differs from the selected private profile: ' + name)
 
 def camss_devices():
     """Identify the camera graph independently of V4L2 node numbering.
@@ -635,9 +646,15 @@ try:
     if visual:
         for name in ('A081_QVR_IMU_HZ', 'A081_QVR_IIO_TO_ANDROID', 'XR_HEAD_IMU_SOURCE'):
             env.pop(name, None)
-        env.update(A081_QVR_VISUAL='qcft', A081_QVR_CVP_MODE='disabled',
-                   A081_QVR_CONFIG6=str(base / 'config6-cvp-disabled.xml'),
-                   A081_QVR_CALIBRATION=str(base / 'input-config/calibration.xml'))
+        head = PROFILE.get('head_tracking')
+        env.update(A081_QVR_VISUAL='qcft', A081_QVR_CVP_MODE=head['cvp_mode'] if head else 'disabled',
+                   A081_QVR_CONFIG6=head['config'] if head else str(base / 'config6-cvp-disabled.xml'),
+                   A081_QVR_CALIBRATION=head['calibration'] if head else str(base / 'input-config/calibration.xml'))
+        if PROFILE.get('device'):
+            env['XR_DEVICE'] = PROFILE['device']['id']
+        if head:
+            for name in ('config', 'calibration'):
+                env['XR_HEAD_' + name.upper() + '_SHA256'] = head[name + '_sha256']
         command = ['bash', str(args.cdsp_runner), str(base), 'imu-live',
                    str(args.cdsp_daemon), str(args.visual_plugin)]
     command = ['python3', str(PROGRAMS / 'bounded_run.py'), '--log', str(out / 'capture.log'), '--', *command]

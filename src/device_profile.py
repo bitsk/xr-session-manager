@@ -90,6 +90,16 @@ def validate_device(profile):
     if model == 'vr700' and (any(s['vfe'] >= 4 or s['csid'] >= 4 for s in slots)
                              or rig.get('rgb_passthrough') is not False):
         raise ValueError('VR700 uses four physical VFE/CSID instances and no RGB path')
+    head = profile.get('head_tracking')
+    if model == 'vr700' or head is not None:
+        if not isinstance(head, dict) or head.get('cvp_mode') not in ('stock', 'disabled'):
+            raise ValueError('Explicit head tracker XML selection required')
+        if model == 'vr700' and head['cvp_mode'] != 'stock':
+            raise ValueError('VR700 currently requires its stock tracker configuration')
+        for key in ('config', 'calibration'):
+            if (not ordinary_path(head.get(key)) or
+                    not re.fullmatch(r'[0-9a-f]{64}', head.get(key + '_sha256', ''))):
+                raise ValueError('Head tracker XML requires an explicit path and SHA-256')
     if not ordinary_path(profile.get('steamvr_settings')):
         raise ValueError('Explicit native runtime settings file required')
     models = profile.get('controller_models_directory')
