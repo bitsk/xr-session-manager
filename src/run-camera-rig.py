@@ -387,6 +387,7 @@ def preconverge_tracking():
             phase_env = dict(os.environ, A081_QVR_CAMERA_NODES=','.join(s['video'] for s in slots),
                 A081_QVR_OUTPUT_DIR=str(image_dir), A081_QVR_CAMERA_STOP_FD=str(read_fd),
                 A081_CAMERA_AE_GATE_FILE=str(marker))
+            phase_env['XR_DEVICE'] = PROFILE.get('device', {}).get('id', 'a081')
             phase_env.pop('A081_QVR_CAMERA_TIMING_NODES', None)
             phase_env.pop('A081_QVR_CONTINUOUS', None)
             handle = open_text_log(epoch / 'capture.log')
@@ -619,6 +620,7 @@ try:
             event('passthrough_configuration_failed', detail=repr(error))
     env = dict(os.environ, A081_QVR_CAMERA_NODES=','.join(s['video'] for s in slots),
                A081_QVR_OUTPUT_DIR=str(out / 'frames'), A081_QVR_CAMERA_STOP_FD=str(stop_read))
+    env['XR_DEVICE'] = PROFILE.get('device', {}).get('id', 'a081')
     if args.gate_seconds == 0:
         env['A081_QVR_CONTINUOUS'] = '1'
     else:
@@ -650,8 +652,6 @@ try:
         env.update(A081_QVR_VISUAL='qcft', A081_QVR_CVP_MODE=head['cvp_mode'] if head else 'disabled',
                    A081_QVR_CONFIG6=head['config'] if head else str(base / 'config6-cvp-disabled.xml'),
                    A081_QVR_CALIBRATION=head['calibration'] if head else str(base / 'input-config/calibration.xml'))
-        if PROFILE.get('device'):
-            env['XR_DEVICE'] = PROFILE['device']['id']
         if head:
             for name in ('config', 'calibration'):
                 env['XR_HEAD_' + name.upper() + '_SHA256'] = head[name + '_sha256']
