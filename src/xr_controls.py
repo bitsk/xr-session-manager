@@ -109,8 +109,9 @@ class Controls:
             saved = json.loads(PREFERENCES.read_text())
             self.preferences.update(self.validate(saved))
         self.available_hands = bool(hands.enabled)
-        config = profile.get('scene', {}).get('environment', {}).get('XR_PASSTHROUGH_CONFIG')
-        self.available_passthrough = bool(config and Path(config).is_file())
+        # Native MIX runtime currently advertises OPAQUE only. A camera config
+        # file is not evidence of runtime passthrough support.
+        self.available_passthrough = False
         if not self.available_hands:
             self.preferences['hand_tracking_enabled'] = False
         if not self.available_passthrough:

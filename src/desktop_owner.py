@@ -93,6 +93,37 @@ def owners():
     return found
 
 
+def retire_inactive_status():
+    """The system session, not HyperSpace, owns UKUI singleton retirement."""
+    executable = Path('/usr/bin/kylin-status-manager')
+    if not executable.is_file() or Path(EXECUTABLE).name != 'kylin-wlcom':
+        return []
+    bus = 'unix:path=/run/user/' + str(UID) + '/bus'
+    retired = []
+    for root in Path('/proc').glob('[0-9]*'):
+        descriptor = None
+        try:
+            if root.stat().st_uid != UID or (root / 'exe').resolve() != executable.resolve():
+                continue
+            descriptor = os.pidfd_open(int(root.name))
+            environment = dict(item.split('=', 1) for item in
+                               (root / 'environ').read_text().strip('\0').split('\0') if '=' in item)
+            if environment.get('DBUS_SESSION_BUS_ADDRESS', '').split(',guid=')[0] != bus:
+                continue
+            if root.stat().st_uid != UID or (root / 'exe').resolve() != executable.resolve():
+                continue
+            signal.pidfd_send_signal(descriptor, signal.SIGTERM)
+            waiter = select.poll()
+            waiter.register(descriptor, select.POLLIN)
+            retired.append({'pid': int(root.name), 'gone': bool(waiter.poll(3000))})
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+    return retired
+
+
 def stop_desktop():
     result = {'desktop_owners_before_stop': owners(), 'signals': []}
     for record in result['desktop_owners_before_stop']:
@@ -127,6 +158,7 @@ def stop_desktop():
     if owners():
         raise RuntimeError('Managed desktop still exists after stop')
     result['desktop_processes_gone'] = True
+    result['inactive_status_retired'] = retire_inactive_status()
     print(json.dumps(result), flush=True)
     return result
 

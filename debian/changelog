@@ -1,3 +1,9 @@
+xr-session-manager (0.2.0) unstable; urgency=medium
+
+  * Provide device assets and controls explicitly; disable native passthrough until the runtime implements it.
+
+ -- bits <bigbits@hackx.cc>  Mon, 16 Nov 2026 16:54:22 +0800
+
 xr-session-manager (0.1.15) unstable; urgency=medium
 
   * Connect the shared live IMU history to the existing native head driver.

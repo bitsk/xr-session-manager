@@ -151,6 +151,8 @@ def environment(data):
         'MIX_VR_SHELL_TRIAL': data['trial'],
     })
     env.update(data.get('diagnostic_recording', diagnostic_recording()))
+    env['XR_SYSTEM_CONTROLS_COMMAND'] = json.dumps(['/usr/bin/xr-session', 'controls'])
+    env['XR_CONTROLLER_MODEL_DIR'] = '/usr/share/xr/devices/a081/controllers'
     env['XR_SESSION_CONTROLS_FILE'] = '/run/xr-session/controls.json'
     env['XR_INPUT_STATUS_FILE'] = '/run/user/' + str(UID) + '/xr-input-status.json'
     env['XR_SCENE_CONTROLS_STATUS_FILE'] = '/run/user/' + str(UID) + '/xr-scene-controls.json'
