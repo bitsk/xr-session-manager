@@ -68,10 +68,14 @@ def read_driver_choice():
 
 
 def selected_driver(directory=None, expected=None):
-    if directory is not None:
-        return check_driver(directory, expected)
-    manifest = json.loads((PREFIX / 'manifest.json').read_text())
-    return check_driver(PREFIX / 'monado', manifest['files']['monado/bin/linuxarm64/driver_monado.so'])
+    installed = Path('/usr/lib/aarch64-linux-gnu/xr/monado')
+    if directory is None or Path(directory) == installed:
+        # Package upgrades select the installed component. Record its current
+        # digest for diagnostics; never compare it with a stale profile copy.
+        return check_driver(installed)
+    if not expected or not re.fullmatch('[0-9a-f]{64}', expected):
+        raise ValueError('An explicit experimental driver requires its exact SHA256')
+    return check_driver(directory, expected)
 
 
 

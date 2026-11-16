@@ -93,3 +93,9 @@ experimental session-owned action on the same preference.
 This integration has an offline validation gate. Installing the packages does not
 activate a camera profile or promote a hardware baseline; MIX and wearer acceptance
 must be recorded separately before publication of the validated combination.
+
+Packaged drivers, head plugins and controller launchers follow the installed
+system packages. The boot service reads the profile on each start and does not
+embed their hashes. Current hashes remain in diagnostic records; exact digest
+checks apply only to explicitly selected experimental/private components and
+reproducible build inputs, not ordinary package upgrades.

@@ -16,6 +16,9 @@ import subprocess
 import time
 from trusted_paths import trusted_opt_path
 
+INSTALLED_LAUNCHERS = {Path('/usr/lib/xr/session-manager/run-sdk-worker.sh'),
+                       Path('/usr/bin/xr-controller-radio'), Path('/usr/bin/xr-nordic-stream')}
+
 NORDIC_RESET = Path('/sys/bus/spi/devices/spi3.0/reset_asserted')
 
 
@@ -110,8 +113,8 @@ def read_plan(path, session_seconds=None):
         path = trusted_file(path)
     data = path.read_bytes()
     plan = json.loads(data)
-    required = {'format', 'producer_argv', 'producer_executable_sha256', 'input_socket', 'camera_env'}
-    if not required <= set(plan) or set(plan) - required - {'radio_argv', 'radio_executable_sha256'}:
+    required = {'format', 'producer_argv', 'input_socket', 'camera_env'}
+    if not required <= set(plan) or set(plan) - required - {'radio_argv', 'radio_executable_sha256', 'producer_executable_sha256'}:
         raise ValueError('Unexpected controller plan fields')
     if plan['format'] != 'a081-controller-session-plan-v1':
         raise ValueError('Unexpected controller plan version')
@@ -132,7 +135,7 @@ def read_plan(path, session_seconds=None):
         if not isinstance(argv, list) or not argv or any(not isinstance(v, str) or '\0' in v for v in argv):
             raise ValueError('Expected explicit controller argv')
         program = trusted_file(argv[0])
-        if hashlib.sha256(program.read_bytes()).hexdigest() != plan[role + '_executable_sha256']:
+        if program not in INSTALLED_LAUNCHERS and hashlib.sha256(program.read_bytes()).hexdigest() != plan.get(role + '_executable_sha256'):
             raise ValueError('Controller launcher digest changed: ' + str(program))
         if role == 'producer' and argv.count('{packet_fd}') != 1:
             raise ValueError('SDK launcher must take exactly one {packet_fd} argument')

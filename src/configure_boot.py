@@ -79,11 +79,8 @@ def main():
             set_enabled(root, unit, True)
     else:
         argv = ['/usr/bin/python3', str(program), 'start', '--seconds', '0', '--gain', '16']
-        if profile.get('controller_plan'):
-            argv += ['--controller-plan', profile['controller_plan']]
-        if profile.get('driver_directory'):
-            argv += ['--driver-directory', profile['driver_directory'],
-                     '--driver-sha256', profile['driver_sha256']]
+        # The service selects the current profile at each start. Do not bake
+        # component paths or package hashes into a second copy of that profile.
         # Paths in the profile are restricted to ordinary absolute filenames;
         # quote each argument for systemd's Exec* parser, never invoke a shell.
         command = shlex.join(argv)

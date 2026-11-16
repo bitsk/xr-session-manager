@@ -101,7 +101,8 @@ if visual:
             assert info.st_uid == 0 and not info.st_mode & 0o022
         elif name == 'visual_plugin' and PROFILE.get('head_tracking_plugin'):
             assert path == Path(PROFILE['head_tracking_plugin']).resolve()
-            assert hashlib.sha256(path.read_bytes()).hexdigest() == PROFILE['head_tracking_plugin_sha256']
+            if path != Path('/usr/lib/aarch64-linux-gnu/xr/head-tracking/liba081-qvr-client-live-stream.so'):
+                assert hashlib.sha256(path.read_bytes()).hexdigest() == PROFILE['head_tracking_plugin_sha256']
             info = path.stat()
             assert info.st_uid == 0 and not info.st_mode & 0o022
         else:

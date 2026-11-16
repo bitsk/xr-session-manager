@@ -276,8 +276,6 @@ def start(seconds, gain, driver_directory=None, driver_sha256=None, controller_p
     if len(cards) != 1:
         raise RuntimeError('Expected exactly one connected panel KMS card')
     trial = 'vr-shell-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:6]
-    if bool(driver_directory) != bool(driver_sha256):
-        raise ValueError('External driver requires its exact SHA256')
     plan, plan_sha = read_plan(controller_plan, seconds) if controller_plan else (None, None)
     if controller_pose_socket and not re.fullmatch(r'/run/a081-controller-pose-[A-Za-z0-9_-]+/tracking.sock', controller_pose_socket):
         raise ValueError('Unexpected controller pose socket')

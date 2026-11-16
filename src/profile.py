@@ -107,7 +107,8 @@ def load(path):
         plugin = data['head_tracking_plugin']
         if (not isinstance(plugin, str) or not Path(plugin).is_absolute() or '..' in Path(plugin).parts or
                 any(c.isspace() for c in plugin) or '\0' in plugin or
-                not re.fullmatch('[0-9a-f]{64}', data.get('head_tracking_plugin_sha256', ''))):
+                (plugin != '/usr/lib/aarch64-linux-gnu/xr/head-tracking/liba081-qvr-client-live-stream.so' and
+                 not re.fullmatch('[0-9a-f]{64}', data.get('head_tracking_plugin_sha256', '')))):
             raise ValueError('Head plugin selection requires an absolute path and exact SHA-256')
     hand = data.get('hand_tracking', {})
     if (not isinstance(hand, dict) or type(hand.get('enabled', False)) is not bool):

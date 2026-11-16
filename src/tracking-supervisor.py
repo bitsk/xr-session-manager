@@ -66,7 +66,7 @@ def finish(name, seconds):
 
 try:
     head_plugin = Path(PROFILE.get('head_tracking_plugin', str(tracking / 'liba081-qvr-client-live-stream.so')))
-    if PROFILE.get('head_tracking_plugin'):
+    if PROFILE.get('head_tracking_plugin') and head_plugin != Path('/usr/lib/aarch64-linux-gnu/xr/head-tracking/liba081-qvr-client-live-stream.so'):
         expected = PROFILE['head_tracking_plugin_sha256']
         if hashlib.sha256(head_plugin.read_bytes()).hexdigest() != expected:
             raise RuntimeError('Selected head producer plugin checksum changed')

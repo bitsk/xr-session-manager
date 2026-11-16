@@ -119,9 +119,10 @@ def main():
     binary = inside(driver / 'bin/linuxarm64/driver_monado.so')
     if not binary.is_file():
         raise FileNotFoundError('Install xr-monado-steamvr-driver first')
-    profile.update(prefix=str(args.capsule), driver_directory=str(driver), driver_sha256=sha(binary),
+    for field in ('driver_directory', 'driver_sha256', 'head_tracking_plugin_sha256'):
+        profile.pop(field, None)
+    profile.update(prefix=str(args.capsule),
                    head_tracking_plugin=str(library / 'head-tracking/liba081-qvr-client-live-stream.so'),
-                   head_tracking_plugin_sha256=sha(inside(library / 'head-tracking/liba081-qvr-client-live-stream.so')),
                    utilities='/usr/lib/xr/session-manager/utilities')
     scene = profile.get('scene', {})
     if scene.get('mode') == 'command':
@@ -138,7 +139,7 @@ def main():
         argv = plan['producer_argv']
         launcher = Path('/usr/lib/xr/session-manager/run-sdk-worker.sh')
         argv[0] = str(launcher)
-        plan['producer_executable_sha256'] = sha(inside(launcher))
+        plan.pop('producer_executable_sha256', None)
         if '--worker' in argv:
             worker_index = argv.index('--worker') + 1
             worker = library / 'controller/controller-sdk-pose'
@@ -153,7 +154,7 @@ def main():
             imported[destination.name] = dict(installed=str(worker), sha256=sha(installed))
         if plan.get('radio_argv'):
             plan['radio_argv'][0] = '/usr/bin/xr-controller-radio'
-            plan['radio_executable_sha256'] = sha(inside('/usr/bin/xr-controller-radio'))
+            plan.pop('radio_executable_sha256', None)
         destination = output.with_suffix('.controller.json')
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(json.dumps(plan, indent=2) + '\n')
