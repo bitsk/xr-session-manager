@@ -1,3 +1,9 @@
+xr-session-manager (0.3.5) unstable; urgency=medium
+
+  * Require the direct IMU and RPC listener signal-lifecycle updates.
+
+ -- bits <bigbits@hackx.cc>  Tue, 17 Nov 2026 03:40:50 +0800
+
 xr-session-manager (0.3.4) unstable; urgency=medium
 
   * Require the direct IMU device, RPC listener and head-consumer interface updates.
