@@ -45,6 +45,11 @@ def scene_environment(profile, session, environment):
     # Do not inherit a different scene/device's camera binding.
     for key in ('XROS_PASSTHROUGH_CONFIG', 'XR_RUNTIME_PASSTHROUGH_STATUS_FILE', 'XROS_SESSION_TOKEN'):
         environment.pop(key, None)
+    layers = [v for v in environment.get('XR_ENABLE_API_LAYERS', '').split(os.pathsep) if v and v != LAYER]
+    if layers:
+        environment['XR_ENABLE_API_LAYERS'] = os.pathsep.join(layers)
+    else:
+        environment.pop('XR_ENABLE_API_LAYERS', None)
     if not profile.get('passthrough'):
         return
     validate(profile)
