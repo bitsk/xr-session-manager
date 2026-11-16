@@ -241,7 +241,10 @@ class ControllerSession:
             self.spawn('sdk', argv, (write_fd,))
         finally:
             os.close(read_fd); os.close(write_fd)
-        deadline = time.monotonic() + 15
+        # Real VR700 SDK factory initialization took 17.4 seconds on a cold
+        # start with the complete CDSP dependencies. Keep readiness bounded
+        # while allowing it to finish; live process/socket checks still apply.
+        deadline = time.monotonic() + 45
         input_path = Path(self.plan['input_socket'])
         output_path = Path(self.data['controller_pose_socket'])
         while time.monotonic() < deadline:
