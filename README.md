@@ -72,3 +72,24 @@ diagnostic snapshots also stop below 2 GiB free space.
 系统会话显式设置 `XR_SYSTEM_CONTROLS_COMMAND`、观测文件路径与 `XR_CONTROLLER_MODEL_DIR`。HyperSpace 的 Vultra 合成器不再默认查找设备路径；接口和组件锁须同时升级。
 
 UKUI 桌面切换后的状态服务单实例退场由本仓库的桌面所有权模块处理，仅在已停止受管桌面后匹配账户、可执行文件和原会话总线。通用 HyperSpace 会话不扫描或终止宿主桌面进程。
+
+## XROS passthrough provider
+
+An optional profile `passthrough` object selects the private root-owned calibration
+file by absolute `config` path and its `sha256`. The camera schema remains
+`org.openkylin.xr.passthrough`, version 2, with `/run/qiyu-passthrough` as the existing
+producer's snapshot directory. Install `xr-runtime-passthrough` alongside HyperSpace.
+The manager supplies the explicit OpenXR layer only to the scene process and starts
+the producer's existing stereo export; the application has no camera implementation.
+
+Controls start opaque and disabled for passthrough, then enable the switch only
+when the current runtime session reports availability. Status is bound to the boot
+and trial and expires after two seconds. `passthrough_runtime.camera` distinguishes
+source freshness, distinct source frames and submitted render frames; interface
+availability alone does not establish a live camera view. Losing provider status
+clears passthrough/double-tap requests. Existing double-tap detection remains an
+experimental session-owned action on the same preference.
+
+This integration has an offline validation gate. Installing the packages does not
+activate a camera profile or promote a hardware baseline; MIX and wearer acceptance
+must be recorded separately before publication of the validated combination.
