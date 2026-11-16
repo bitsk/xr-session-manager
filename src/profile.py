@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Explicit distribution/scene choices; the existing supervisor owns hardware."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -106,10 +105,8 @@ def load(path):
     if data.get('head_tracking_plugin'):
         plugin = data['head_tracking_plugin']
         if (not isinstance(plugin, str) or not Path(plugin).is_absolute() or '..' in Path(plugin).parts or
-                any(c.isspace() for c in plugin) or '\0' in plugin or
-                (plugin != '/usr/lib/aarch64-linux-gnu/xr/head-tracking/liba081-qvr-client-live-stream.so' and
-                 not re.fullmatch('[0-9a-f]{64}', data.get('head_tracking_plugin_sha256', '')))):
-            raise ValueError('Head plugin selection requires an absolute path and exact SHA-256')
+                any(c.isspace() for c in plugin) or '\0' in plugin):
+            raise ValueError('Head plugin selection requires an absolute path')
     hand = data.get('hand_tracking', {})
     if (not isinstance(hand, dict) or type(hand.get('enabled', False)) is not bool):
         raise ValueError('Hand tracking requires an explicit enabled boolean')
@@ -122,7 +119,6 @@ def load(path):
                     any(c.isspace() for c in value) or '\0' in value):
                 raise ValueError('Hand endpoints must be ordinary absolute /run paths')
     data['_path'] = str(path)
-    data['_sha256'] = hashlib.sha256(payload).hexdigest()
     return data
 
 

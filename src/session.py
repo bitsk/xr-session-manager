@@ -6,7 +6,6 @@ from contextlib import nullcontext
 from datetime import datetime, timezone
 import fcntl
 import importlib
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -227,7 +226,7 @@ def shutdown():
     run('runuser', '-u', USER, '--', 'python3', str(PROGRAMS / 'launch.py'), 'shutdown')
 
 
-def start(seconds, gain, driver_directory=None, driver_sha256=None, controller_plan=None, controller_pose_socket=None, head_public_socket=None):
+def start(seconds, gain, driver_directory=None, controller_plan=None, controller_pose_socket=None, head_public_socket=None):
     if active(UNIT):
         raise RuntimeError('VR shell already running')
     if UNIT_PATH.exists() and not UNIT_PATH.read_text().startswith(HEADER):
@@ -235,12 +234,6 @@ def start(seconds, gain, driver_directory=None, driver_sha256=None, controller_p
     if (active('a081-mix-vr-shell.service') or active(TRACKING_UNIT) or
         active('a081-mix-vr-shell-qvr-live.service') or active('a081-mix-vr-shell-qvr-live-tracking.service')):
         raise RuntimeError('Stop the current IIO VR or QVR tracking session first')
-    run('sha256sum', '--quiet', '-c', 'SHA256SUMS', cwd=PREFIX)
-    if PROFILE.get('tracking_recovery_display_guard'):
-        guard = json.loads((PREFIX / 'manifest.json').read_text()).get('tracking_display_guard', {})
-        observer_sha = hashlib.sha256(Path(PROFILE.get('pose_watch', str(PREFIX / 'pose-watch'))).read_bytes()).hexdigest()
-        if guard.get('schema') != 1 or guard.get('pose_watch_sha256') != observer_sha:
-            raise RuntimeError('Tracking recovery requires the matching supervised display guard')
     for process in ('vrserver', 'vrcompositor', 'gamescope'):
         if subprocess.run(['pgrep', '-x', process], stdout=subprocess.DEVNULL).returncode == 0:
             raise RuntimeError('Another VR session exists: ' + process)
@@ -276,14 +269,14 @@ def start(seconds, gain, driver_directory=None, driver_sha256=None, controller_p
     if len(cards) != 1:
         raise RuntimeError('Expected exactly one connected panel KMS card')
     trial = 'vr-shell-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:6]
-    plan, plan_sha = read_plan(controller_plan, seconds) if controller_plan else (None, None)
+    plan = read_plan(controller_plan, seconds) if controller_plan else None
     if controller_pose_socket and not re.fullmatch(r'/run/a081-controller-pose-[A-Za-z0-9_-]+/tracking.sock', controller_pose_socket):
         raise ValueError('Unexpected controller pose socket')
     if controller_pose_socket and not controller_plan:
         raise ValueError('Controller socket requires the owned SDK lifecycle plan')
     if head_public_socket and not re.fullmatch(r'/run/a081-qvr-pose-[A-Za-z0-9_-]+/tracking.sock', head_public_socket):
         raise ValueError('Unexpected HMD public socket')
-    driver = selected_driver(driver_directory, driver_sha256)
+    driver = selected_driver(driver_directory)
     directory = SESSION_HOME / '.local/state/mix-vr-shell-controller' / trial
     data = {'trial': trial, 'directory': str(directory), 'unit': UNIT,
             'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
@@ -291,7 +284,7 @@ def start(seconds, gain, driver_directory=None, driver_sha256=None, controller_p
             'driver': driver,
             'desktop_before': active(DESKTOP), 'viewer_before': active(VIEWER),
             'scene_mode': SCENE['mode'],
-            'profile': ({'path': PROFILE['_path'], 'sha256': PROFILE['_sha256'], 'id': PROFILE['id']} if PROFILE else None),
+            'profile': ({'path': PROFILE['_path'], 'id': PROFILE['id']} if PROFILE else None),
             'cleanup_complete': False, 'tracking_start_requested': False}
     raw = PREFIX / 'tracking/runs' / trial
     raw.mkdir(mode=0o700, parents=True)
@@ -302,7 +295,7 @@ def start(seconds, gain, driver_directory=None, driver_sha256=None, controller_p
     if head_public_socket:
         data['public_socket'] = head_public_socket
     if controller_plan:
-        data.update(controller_plan=str(controller_plan), controller_plan_sha256=plan_sha,
+        data.update(controller_plan=str(controller_plan), controller_plan_data=plan,
                     controller_pose_socket=controller_pose_socket or '/run/a081-controller-pose-' + uuid.uuid4().hex[:8] + '/tracking.sock')
     for name in ('public_socket', 'controller_pose_socket'):
         if name in data and Path(data[name]).parent.exists():
@@ -473,7 +466,6 @@ def main():
     parser.add_argument('--trial')
     parser.add_argument('--gain', type=int, choices=(16, 64), default=16)
     parser.add_argument('--driver-directory', type=Path)
-    parser.add_argument('--driver-sha256')
     parser.add_argument('--controller-plan', type=Path)
     parser.add_argument('--controller-pose-socket')
     parser.add_argument('--head-public-socket')
@@ -494,7 +486,6 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             start(args.seconds, args.gain,
                   args.driver_directory or PROFILE.get('driver_directory'),
-                  args.driver_sha256 or PROFILE.get('driver_sha256'),
                   args.controller_plan or PROFILE.get('controller_plan'),
                   args.controller_pose_socket, args.head_public_socket)
     elif args.action == 'cleanup':

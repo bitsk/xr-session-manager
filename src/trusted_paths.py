@@ -16,7 +16,7 @@ def _immutable(path, directory=False):
 def trusted_opt_path(path):
     """Permit only /opt -> /var/opt; reject links inside the private asset tree.
 
-    Preserve the requested /opt spelling so argv, manifests and pinned digests
+    Preserve the requested /opt spelling so argv and manifests
     do not change on distributions which relocate the entire system directory.
     """
     path = Path(path)

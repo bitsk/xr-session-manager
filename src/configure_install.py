@@ -5,14 +5,9 @@
 Does not start/stop services, select a boot target, or write a boot partition.
 """
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import shutil
-
-
-def sha(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def main():
@@ -54,7 +49,6 @@ def main():
         parser.error('The private asset capsule must remain below /opt')
     original_prefix = profile['prefix']
     original = inside(original_prefix)
-    manifest = json.loads((original / 'manifest.json').read_text())
     library = Path('/usr/lib/aarch64-linux-gnu/xr')
     required = {
         'tracking/a081-qvr-stock-live-stream': library / 'head-tracking/a081-qvr-stock-live-stream',
@@ -77,15 +71,6 @@ def main():
                 '__pycache__' in relative.parts or relative.suffix in forbidden or
                 str(relative) in ('manifest.json', 'SHA256SUMS') or str(relative) in required)
 
-    for relative, expected in manifest['files'].items():
-        if Path(relative).is_absolute() or '..' in Path(relative).parts:
-            raise ValueError('Invalid imported asset path')
-        # Historical programs are neither imported nor executed. Their edits
-        # must not prevent migration of independently checksum-locked assets.
-        if excluded(relative):
-            continue
-        if sha(original / relative) != expected:
-            raise ValueError('Imported asset checksum changed: ' + relative)
     def relocate(value):
         if isinstance(value, str):
             return value.replace(original_prefix + '/', str(args.capsule) + '/')
@@ -95,7 +80,7 @@ def main():
     original_plan = profile.get('controller_plan')
     profile = relocate(profile)
     for key in ('_path', '_sha256'): profile.pop(key, None)
-    # Runtime data and external libraries can be imported by digest. Executable
+    # Runtime data and external libraries are imported as files. Executable
     # project scripts always come from the installed session package.
     capsule.mkdir(parents=True)
     for source in original.rglob('*'):
@@ -114,7 +99,7 @@ def main():
         target = capsule / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
-        imported[relative] = dict(installed=str(installed), sha256=sha(source))
+        imported[relative] = dict(installed=str(installed))
     driver = library / 'monado'
     binary = inside(driver / 'bin/linuxarm64/driver_monado.so')
     if not binary.is_file():
@@ -150,8 +135,9 @@ def main():
             shutil.copy2(installed, destination)
             argv[worker_index] = str(args.capsule / destination.name)
             if '--worker-sha256' in argv:
-                argv[argv.index('--worker-sha256') + 1] = sha(installed)
-            imported[destination.name] = dict(installed=str(worker), sha256=sha(installed))
+                index = argv.index('--worker-sha256')
+                del argv[index:index + 2]
+            imported[destination.name] = dict(installed=str(worker))
         if plan.get('radio_argv'):
             plan['radio_argv'][0] = '/usr/bin/xr-controller-radio'
             plan.pop('radio_executable_sha256', None)
@@ -159,18 +145,9 @@ def main():
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(json.dumps(plan, indent=2) + '\n')
         profile['controller_plan'] = '/' + str(destination.relative_to(root))
-    dsp = capsule / 'controller-dsp'
-    dsp_sums = {str(p.relative_to(dsp)): sha(p) for p in dsp.rglob('*')
-                if p.is_file() and p.name not in ('SHA256SUMS', 'manifest.json')}
-    (dsp / 'SHA256SUMS').write_text(''.join(value + '  ' + name + '\n'
-                                         for name,value in sorted(dsp_sums.items())))
-    manifest['installed_components'] = imported
-    manifest['files'] = {str(p.relative_to(capsule)): sha(p) for p in capsule.rglob('*') if p.is_file()}
+    manifest = {'installed_components': imported,
+                'files': sorted(str(p.relative_to(capsule)) for p in capsule.rglob('*') if p.is_file())}
     (capsule / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-    files = {str(p.relative_to(capsule)): sha(p) for p in capsule.rglob('*')
-             if p.is_file() and p.name != 'SHA256SUMS'}
-    (capsule / 'SHA256SUMS').write_text(''.join(value + '  ' + name + '\n'
-                                            for name, value in sorted(files.items())))
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(profile, indent=2) + '\n')
     print(json.dumps(dict(profile=str(args.output), capsule=str(args.capsule),

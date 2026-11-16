@@ -6,8 +6,6 @@
     "/opt/mix-controller-pose-stock",
     "--worker",
     "/opt/mix-vr-shell-controller/controller-sdk-pose",
-    "--worker-sha256",
-    "728ca5827acebdeaff9e44679228d77c6a82a8285cec84d043133235f237eabc",
     "--input-socket",
     "/run/a081-controller-input-snapshot-r1/input.sock",
     "--output-fd",
@@ -19,7 +17,6 @@
     "--snapshot-dir",
     "{snapshot_directory}"
   ],
-  "producer_executable_sha256": "6ec619becd986ece562477a3c0fc04674a43f8e39b689394140bd626c975872e",
   "input_socket": "/run/a081-controller-input-snapshot-r1/input.sock",
   "camera_env": {
     "A081_CONTROLLER_INPUT_SOCKET": "/run/a081-controller-input-snapshot-r1/input.sock",
@@ -34,6 +31,5 @@
     "--camera-time",
     "--seconds",
     "0"
-  ],
-  "radio_executable_sha256": "f444b80596abdb66d955bffade8d3b2fffd814a546d26d2fdb47dbe89babc926"
+  ]
 }

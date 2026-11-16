@@ -1,6 +1,5 @@
 """Private native MIX VR shell environment; never changes the global registry."""
 import json
-import hashlib
 import os
 import stat
 from pathlib import Path
@@ -29,11 +28,9 @@ UTILITIES = Path(PROFILE.get('utilities', '/opt/mix-steamvr/bin'))
 SYSTEM_ICD = PROFILE.get('system_icd', '/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json')
 KMS_ICD = PROFILE.get('kms_icd', '/opt/mix-steamvr-turnip/share/vulkan/icd.d/freedreno_icd.aarch64.json')
 SCENE = PROFILE.get('scene', {'mode': 'steam'})
-DRIVER_CHOICE = Path('/etc/mix-vr-shell-driver.json')
-BASELINE_DRIVER = Path('/opt/mix-steamvr/drivers/monado')
 
 
-def check_driver(directory, expected=None):
+def check_driver(directory):
     directory = Path(directory)
     if directory.name != 'monado':
         raise RuntimeError('Expected the selected Monado driver directory')
@@ -47,61 +44,31 @@ def check_driver(directory, expected=None):
     header = binary.read_bytes()[:20]
     if header[:6] != b'\x7fELF\x02\x01' or header[18:20] != b'\xb7\x00':
         raise RuntimeError('Expected a native AArch64 driver ELF')
-    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-    if expected is not None and digest != expected:
-        raise RuntimeError('Selected driver checksum changed')
-    return {'directory': str(directory), 'sha256': digest}
+    return {'directory': str(directory)}
 
 
-def read_driver_choice():
-    if not os.path.lexists(DRIVER_CHOICE):
-        return None
-    info = DRIVER_CHOICE.lstat()
-    if DRIVER_CHOICE.is_symlink() or info.st_uid != 0 or info.st_mode & 0o022:
-        raise RuntimeError('Driver choice must be a root-owned immutable file')
-    choice = json.loads(DRIVER_CHOICE.read_text())
-    if set(choice) != {'format', 'directory', 'sha256'} or choice['format'] != 'mix-vr-shell-driver-v1':
-        raise RuntimeError('Unexpected driver choice format')
-    if not re.fullmatch('[0-9a-f]{64}', choice['sha256']):
-        raise RuntimeError('Invalid selected driver hash')
-    return choice
-
-
-def selected_driver(directory=None, expected=None):
-    installed = Path('/usr/lib/aarch64-linux-gnu/xr/monado')
-    if directory is None or Path(directory) == installed:
-        # Package upgrades select the installed component. Record its current
-        # digest for diagnostics; never compare it with a stale profile copy.
-        return check_driver(installed)
-    if not expected or not re.fullmatch('[0-9a-f]{64}', expected):
-        raise ValueError('An explicit experimental driver requires its exact SHA256')
-    return check_driver(directory, expected)
+def selected_driver(directory=None):
+    return check_driver(directory or '/usr/lib/aarch64-linux-gnu/xr/monado')
 
 
 
 def selected_gamescope():
-    """Select a checksum-pinned private build, or the system package."""
+    """Select an explicit private path, or the system package."""
     choice_path = Path('/etc/mix-vr-shell-gamescope.json')
     binary = Path('/usr/bin/gamescope')
-    expected = None
     if os.path.lexists(choice_path):
         info = choice_path.lstat()
         if choice_path.is_symlink() or info.st_uid != 0 or info.st_mode & 0o022:
             raise RuntimeError('Gamescope choice must be a root-owned immutable file')
         choice = json.loads(choice_path.read_text())
-        if (set(choice) != {'format', 'binary', 'sha256'}
-                or choice['format'] != 'mix-vr-gamescope-v1'
-                or not re.fullmatch('[0-9a-f]{64}', choice['sha256'])):
+        if (set(choice) != {'format', 'binary'}
+                or choice['format'] != 'mix-vr-gamescope-v1'):
             raise RuntimeError('Unexpected Gamescope choice format')
         binary = trusted_opt_path(choice['binary'])
-        expected = choice['sha256']
     payload = binary.read_bytes()
     if payload[:6] != b'\x7fELF\x02\x01' or payload[18:20] != b'\xb7\x00':
         raise RuntimeError('Expected a native AArch64 Gamescope ELF')
-    digest = hashlib.sha256(payload).hexdigest()
-    if expected is not None and digest != expected:
-        raise RuntimeError('Selected Gamescope checksum changed')
-    return {'binary': str(binary), 'sha256': digest}
+    return {'binary': str(binary)}
 
 
 def current():

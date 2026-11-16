@@ -24,7 +24,6 @@ import traceback
 from stock_ov7251_ae import StockOv7251Ae, stereo_luma
 from passthrough_graph import PassthroughGraph
 from common import PREFIX, ROOTFS, PROFILE, PROGRAMS
-import hashlib
 
 import gpiod
 from gpiod.line import Direction, Value
@@ -101,8 +100,6 @@ if visual:
             assert info.st_uid == 0 and not info.st_mode & 0o022
         elif name == 'visual_plugin' and PROFILE.get('head_tracking_plugin'):
             assert path == Path(PROFILE['head_tracking_plugin']).resolve()
-            if path != Path('/usr/lib/aarch64-linux-gnu/xr/head-tracking/liba081-qvr-client-live-stream.so'):
-                assert hashlib.sha256(path.read_bytes()).hexdigest() == PROFILE['head_tracking_plugin_sha256']
             info = path.stat()
             assert info.st_uid == 0 and not info.st_mode & 0o022
         else:

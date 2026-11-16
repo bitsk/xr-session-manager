@@ -2,10 +2,9 @@
 """Lifecycle glue for a real SDK worker, packet relay and shared-camera input.
 
 Imported only by the isolated controller candidate's root tracking supervisor.
-The caller provides an immutable plan pinning its actual SDK launcher and
+The caller provides an explicit plan selecting its actual SDK launcher and
 optional Nordic feeder. This module never opens cameras or radio itself.
 """
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,9 +14,6 @@ import stat
 import subprocess
 import time
 from trusted_paths import trusted_opt_path
-
-INSTALLED_LAUNCHERS = {Path('/usr/lib/xr/session-manager/run-sdk-worker.sh'),
-                       Path('/usr/bin/xr-controller-radio'), Path('/usr/bin/xr-nordic-stream')}
 
 NORDIC_RESET = Path('/sys/bus/spi/devices/spi3.0/reset_asserted')
 
@@ -114,7 +110,7 @@ def read_plan(path, session_seconds=None):
     data = path.read_bytes()
     plan = json.loads(data)
     required = {'format', 'producer_argv', 'input_socket', 'camera_env'}
-    if not required <= set(plan) or set(plan) - required - {'radio_argv', 'radio_executable_sha256', 'producer_executable_sha256'}:
+    if not required <= set(plan) or set(plan) - required - {'radio_argv'}:
         raise ValueError('Unexpected controller plan fields')
     if plan['format'] != 'a081-controller-session-plan-v1':
         raise ValueError('Unexpected controller plan version')
@@ -135,8 +131,6 @@ def read_plan(path, session_seconds=None):
         if not isinstance(argv, list) or not argv or any(not isinstance(v, str) or '\0' in v for v in argv):
             raise ValueError('Expected explicit controller argv')
         program = trusted_file(argv[0])
-        if program not in INSTALLED_LAUNCHERS and hashlib.sha256(program.read_bytes()).hexdigest() != plan.get(role + '_executable_sha256'):
-            raise ValueError('Controller launcher digest changed: ' + str(program))
         if role == 'producer' and argv.count('{packet_fd}') != 1:
             raise ValueError('SDK launcher must take exactly one {packet_fd} argument')
         if role == 'radio' and any('{' in value or '}' in value for value in argv):
@@ -155,7 +149,7 @@ def read_plan(path, session_seconds=None):
                 raise ValueError('Continuous controller session requires continuous workers')
             if lifetime and lifetime < session_seconds + 145:
                 raise ValueError('Controller worker lifetime must cover session seconds + 145')
-    return plan, hashlib.sha256(data).hexdigest()
+    return plan
 
 
 class ControllerSession:
@@ -194,8 +188,8 @@ class ControllerSession:
     def start(self):
         if not self.data.get('controller_plan'):
             return {}
-        self.plan, digest = read_plan(self.data['controller_plan'])
-        if digest != self.data['controller_plan_sha256']:
+        self.plan = read_plan(self.data['controller_plan'])
+        if self.plan != self.data['controller_plan_data']:
             raise ValueError('Controller plan changed after session creation')
         self.result['sdk_mountpoints'] = prepare_sdk_mountpoints(self.plan)
         # The camera owner releases reset only after camera-active/HWGP1 are
@@ -243,7 +237,7 @@ class ControllerSession:
             raise TimeoutError('Controller SDK/relay socket readiness')
         if self.plan.get('radio_argv'):
             self.spawn('radio', self.plan['radio_argv'])
-        self.result.update(started=True, plan_sha256=digest, input_socket=str(input_path),
+        self.result.update(started=True, input_socket=str(input_path),
                            output_socket=str(output_path), radio_started='radio' in self.processes)
         return dict(self.plan['camera_env'])
 

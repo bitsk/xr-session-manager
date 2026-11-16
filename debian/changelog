@@ -1,3 +1,10 @@
+xr-session-manager (0.3.0) unstable; urgency=medium
+
+  * Remove runtime digest pins, command arguments and diagnostic digest fields.
+  * Select components by path and validate their file permissions and interfaces.
+
+ -- bits <bigbits@hackx.cc>  Mon, 16 Nov 2026 22:52:12 +0800
+
 xr-session-manager (0.2.2) unstable; urgency=medium
 
   * Follow installed components without stale boot-unit or profile digest pins.

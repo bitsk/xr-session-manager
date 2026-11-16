@@ -76,7 +76,7 @@ UKUI 桌面切换后的状态服务单实例退场由本仓库的桌面所有权
 ## XROS passthrough provider
 
 An optional profile `passthrough` object selects the private root-owned calibration
-file by absolute `config` path and its `sha256`. The camera schema remains
+file by absolute `config` path. The camera schema remains
 `org.openkylin.xr.passthrough`, version 2, with `/run/qiyu-passthrough` as the existing
 producer's snapshot directory. Install `xr-runtime-passthrough` alongside HyperSpace.
 The manager supplies the explicit OpenXR layer only to the scene process and starts
@@ -96,6 +96,5 @@ must be recorded separately before publication of the validated combination.
 
 Packaged drivers, head plugins and controller launchers follow the installed
 system packages. The boot service reads the profile on each start and does not
-embed their hashes. Current hashes remain in diagnostic records; exact digest
-checks apply only to explicitly selected experimental/private components and
-reproducible build inputs, not ordinary package upgrades.
+embed their hashes. Runtime selection, configuration and diagnostic records do not require or emit
+content digests, including explicitly selected experimental components.

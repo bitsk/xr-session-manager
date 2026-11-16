@@ -2,13 +2,12 @@
 # Real ARM32 SDK worker in a private mount/PID/network namespace.
 # No camera/Nordic ownership. CDSP is exposed only by the explicit DSP option.
 set -euo pipefail
-sdk_root= worker= worker_sha= input_socket= packet_fd= duration= candidate_profile= snapshot_dir= sdk_log_shim=
+sdk_root= worker= input_socket= packet_fd= duration= candidate_profile= snapshot_dir= sdk_log_shim=
 cdsp_runtime= cdsp_components= snpe_runtime=
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --root) sdk_root=${2:?}; shift 2;;
         --worker) worker=${2:?}; shift 2;;
-        --worker-sha256) worker_sha=${2:?}; shift 2;;
         --input-socket) input_socket=${2:?}; shift 2;;
         --output-fd) packet_fd=${2:?}; shift 2;;
         --seconds) duration=${2:?}; shift 2;;
@@ -40,7 +39,7 @@ PY
 private_opt=$(resolve_private_opt /opt)
 grep -q A081 /proc/device-tree/model
 [[ $sdk_root == /opt/* && $worker == /opt/* ]]
-[[ $worker_sha =~ ^[0-9a-f]{64}$ && $packet_fd =~ ^[0-9]+$ && $packet_fd -ge 3 ]]
+[[ $packet_fd =~ ^[0-9]+$ && $packet_fd -ge 3 ]]
 [[ $duration =~ ^[0-9]+$ && $duration -le 300 ]]
 [[ -z $candidate_profile || $candidate_profile == sdk-world-to-portrait-v1 ]]
 [[ -z $snpe_runtime || ( $snpe_runtime == dsp && -n $cdsp_runtime ) ]]
@@ -49,23 +48,18 @@ sdk_root=$(resolve_private_opt "$sdk_root")
 worker=$(resolve_private_opt "$worker")
 [[ $sdk_root == "$private_opt/"* && $worker == "$private_opt/"* ]]
 input_directory=${input_socket%/*}
-[[ -d $sdk_root && -f $sdk_root/manifest.json && -f $sdk_root/SHA256SUMS && -x $worker ]]
+[[ -d $sdk_root && -f $sdk_root/manifest.json && -x $worker ]]
 [[ -d $input_directory && ! -e $input_socket && ! -L $input_directory ]]
 [[ -p /proc/self/fd/$packet_fd ]]
-[[ $(sha256sum "$worker" | cut -d ' ' -f1) == "$worker_sha" ]]
-(cd "$sdk_root" && sha256sum --quiet -c SHA256SUMS)
 if [[ -n $cdsp_runtime ]]; then
     cdsp_runtime=$(resolve_private_opt "$cdsp_runtime")
     cdsp_components=${worker%/*}/controller-dsp
     [[ $cdsp_runtime == "$private_opt/"* && -c /dev/fastrpc-cdsp ]]
     [[ -f $cdsp_runtime/dsp/cdsp/fastrpc_shell_3 && -d $cdsp_components ]]
-    (cd "$cdsp_runtime" && sha256sum --quiet -c SHA256SUMS)
-    (cd "$cdsp_components" && sha256sum --quiet -c SHA256SUMS)
 fi
 if [[ -n $snapshot_dir ]]; then
     [[ $snapshot_dir == "${worker%/*}/tracking/runs/"*/controller-sdk-frames ]]
     sdk_log_shim=${worker%/*}/liba081-sdk-log.so
-    (cd "${worker%/*}" && sha256sum --quiet -c SHA256SUMS)
     mkdir -m 700 -- "$snapshot_dir"
 fi
 unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT

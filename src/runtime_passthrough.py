@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """System-owned activation and health of the XROS OpenXR passthrough provider."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,8 +14,8 @@ def validate(profile):
     choice = profile.get('passthrough')
     if choice is None:
         return
-    if not isinstance(choice, dict) or set(choice) != {'config', 'sha256'}:
-        raise ValueError('Passthrough requires an explicit calibration config and SHA-256')
+    if not isinstance(choice, dict) or set(choice) != {'config'}:
+        raise ValueError('Passthrough requires an explicit calibration config')
     path = Path(choice['config'])
     if not path.is_absolute() or '..' in path.parts:
         raise ValueError('Passthrough calibration path must be absolute')
@@ -24,8 +23,6 @@ def validate(profile):
     if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
         raise ValueError('Passthrough calibration must be a root-owned immutable regular file')
     payload = path.read_bytes()
-    if hashlib.sha256(payload).hexdigest() != choice['sha256']:
-        raise ValueError('Passthrough calibration checksum changed')
     config = json.loads(payload)
     if (config.get('schema') != 'org.openkylin.xr.passthrough' or config.get('version') != 2
             or config.get('directory') != '/run/qiyu-passthrough'

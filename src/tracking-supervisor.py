@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """One continuous real capture; source exit closes all consumers before VR stop."""
 import json
-import hashlib
 import os
 from pathlib import Path
 import signal
@@ -66,10 +65,6 @@ def finish(name, seconds):
 
 try:
     head_plugin = Path(PROFILE.get('head_tracking_plugin', str(tracking / 'liba081-qvr-client-live-stream.so')))
-    if PROFILE.get('head_tracking_plugin') and head_plugin != Path('/usr/lib/aarch64-linux-gnu/xr/head-tracking/liba081-qvr-client-live-stream.so'):
-        expected = PROFILE['head_tracking_plugin_sha256']
-        if hashlib.sha256(head_plugin.read_bytes()).hexdigest() != expected:
-            raise RuntimeError('Selected head producer plugin checksum changed')
     controller_env = controller.start()
     result['controllers_started'] = controller.result['started']
     relay = spawn('relay', ['python3', str(PROGRAMS / 'relay.py'), '--source', data['raw_socket'],
