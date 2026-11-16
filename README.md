@@ -26,6 +26,14 @@ src/ 导自已发布的 controller-production-runtime 会话包，integration/ �
 `/etc` 中的服务通过本会话临时条件暂停，避免低优先级 runtime mask 失效。
 未知 SDSP 所有者会中止启动；退出未释放所有权时保留暂停并报告恢复失败。
 
+既有安装通过 `configure_install.py --profile /etc/xr/session.json --update-profile
+--sdsp-listener-unit <已确认服务> --sdsp-registry-root <原服务的-R目录>` 原位迁移，
+只更新 profile 并保留其所有者和权限。新建 capsule 时也可传入这两个参数；
+源 profile 已有合法字段则直接保留。未指定已确认的服务及目录会在复制资产前失败。
+随后运行 `configure_boot.py --profile /etc/xr/session.json --mode refresh`
+刷新已有受管 boot unit，再执行 `systemctl daemon-reload`。`refresh` 不修改
+enable/disable、默认 target 或原保存状态，也不启动、停止或重启会话。
+
 现有会话入口保留已用系统的受控检查与显式参数。新发行版的路径、桌面单元和运行资源需在型号 profile 中配置并验证；包安装不将其视为已完成的一体机运行环境。
 
 

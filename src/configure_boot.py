@@ -38,7 +38,8 @@ def main():
     parser.add_argument('--root', type=Path, default=Path('/'))
     parser.add_argument('--profile', type=Path, required=True,
                         help='Absolute profile name inside the target root')
-    parser.add_argument('--mode', choices=('vr', 'desktop', 'restore'), required=True)
+    parser.add_argument('--mode', choices=('vr', 'desktop', 'restore', 'refresh'), required=True,
+                        help='refresh updates an existing managed unit without changing boot selection')
     args = parser.parse_args()
     if os.geteuid() != 0:
         parser.error('Boot selection requires root')
@@ -52,7 +53,9 @@ def main():
         raise RuntimeError('Install the complete session package before boot selection')
     if unit_file.exists() and not unit_file.read_text().startswith(HEADER):
         raise RuntimeError('Refusing to replace an unrelated boot unit')
-    if not state_file.exists():
+    if args.mode == 'refresh' and not unit_file.exists():
+        raise RuntimeError('Refresh requires an existing managed boot unit')
+    if args.mode != 'refresh' and not state_file.exists():
         if args.mode == 'restore':
             raise RuntimeError('No previous boot configuration was saved')
         state_file.parent.mkdir(parents=True, exist_ok=True)
@@ -64,8 +67,8 @@ def main():
                     'boot_unit_before': unit_file.read_text() if unit_file.exists() else None}
         state_file.write_text(json.dumps(previous, indent=2) + '\n')
         state_file.chmod(0o600)
-    previous = json.loads(state_file.read_text())
-    if previous['unit'] != unit or previous['desktop_unit'] != profile['desktop_unit']:
+    previous = json.loads(state_file.read_text()) if args.mode != 'refresh' else None
+    if previous and (previous['unit'] != unit or previous['desktop_unit'] != profile['desktop_unit']):
         raise RuntimeError('Saved boot rollback does not match this profile')
     if args.mode == 'restore':
         systemctl(root, 'disable', unit, check=False)
@@ -87,8 +90,8 @@ def main():
         unit_file.parent.mkdir(parents=True, exist_ok=True)
         unit_file.write_text(HEADER + f'''[Unit]
 Description=Primary native XR session ({profile['id']})
-After=systemd-user-sessions.service systemd-logind.service a081-sensors-files.service
-Requires=systemd-logind.service a081-sensors-files.service
+After=systemd-user-sessions.service systemd-logind.service
+Requires=systemd-logind.service
 
 [Service]
 Type=oneshot
@@ -112,12 +115,13 @@ WantedBy=multi-user.target
             except BaseException:
                 set_enabled(root, profile['desktop_unit'], previous['desktop_enabled'] == 'enabled')
                 raise
-        else:
+        elif args.mode == 'desktop':
             set_enabled(root, unit, False)
             set_enabled(root, profile['desktop_unit'], True)
             systemctl(root, 'set-default', 'graphical.target')
     print(json.dumps({'profile_id': profile['id'], 'mode': args.mode, 'unit': unit,
                       'root': str(root), 'active_sessions_changed': False,
+                      'boot_selection_changed': args.mode != 'refresh',
                       'boot_partitions_changed': False,
                       'default_target': systemctl(root, 'get-default').stdout.strip(),
                       'desktop_enabled': enable_state(root, profile['desktop_unit']),

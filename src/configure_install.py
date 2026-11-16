@@ -6,16 +6,24 @@ Does not start/stop services, select a boot target, or write a boot partition.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
+import stat
+import tempfile
+from profile import load, validate_sdsp_listener
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile', type=Path, required=True)
-    parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--capsule', type=Path, required=True)
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--capsule', type=Path)
     parser.add_argument('--root', type=Path, default=Path('/'))
+    parser.add_argument('--sdsp-listener-unit')
+    parser.add_argument('--sdsp-registry-root')
+    parser.add_argument('--update-profile', action='store_true',
+                        help='Only migrate the selected installed profile in place; do not copy assets')
     args = parser.parse_args()
     root = args.root.resolve()
 
@@ -29,6 +37,39 @@ def main():
         return selected
 
     profile = json.loads(args.profile.read_text())
+    if bool(args.sdsp_listener_unit) != bool(args.sdsp_registry_root):
+        parser.error('Specify both the identified SDSP service and its existing registry root')
+    if args.sdsp_listener_unit:
+        profile['sdsp_listener'] = {'unit': args.sdsp_listener_unit, 'root': args.sdsp_registry_root}
+    # Legacy profiles need an explicit deployment choice. Never infer service
+    # ownership from an example or silently generate an unusable new profile.
+    validate_sdsp_listener(profile)
+    if args.update_profile:
+        if args.output or args.capsule:
+            parser.error('--update-profile does not create a new profile or capsule')
+        path = args.profile
+        info = path.lstat()
+        if (not path.is_absolute() or not path.resolve().is_relative_to(root) or
+                not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022):
+            raise ValueError('Profile migration requires its existing root-owned immutable file')
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode='w', dir=path.parent,
+                                             prefix='.' + path.name + '.', delete=False) as output:
+                temporary = Path(output.name)
+                os.fchown(output.fileno(), info.st_uid, info.st_gid)
+                os.fchmod(output.fileno(), stat.S_IMODE(info.st_mode))
+                output.write(json.dumps(profile, indent=2) + '\n')
+            load(temporary)
+            temporary.replace(path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+        print(json.dumps(dict(profile=str(path), profile_updated=True,
+                              assets_changed=False, boot_selection_changed=False)))
+        return
+    if args.output is None or args.capsule is None:
+        parser.error('New installations require --output and --capsule')
     def remap(value):
         if isinstance(value, str):
             value = value.replace('/opt/mix-native-interop/share/vulkan/icd.d/native-freedreno.json',
@@ -78,7 +119,10 @@ def main():
         if isinstance(value, dict): return {k:relocate(v) for k,v in value.items()}
         return value
     original_plan = profile.get('controller_plan')
+    listener = profile['sdsp_listener']
     profile = relocate(profile)
+    # This root belongs to the resident service, not the copied asset capsule.
+    profile['sdsp_listener'] = listener
     for key in ('_path', '_sha256'): profile.pop(key, None)
     # Runtime data and external libraries are imported as files. Executable
     # project scripts always come from the installed session package.

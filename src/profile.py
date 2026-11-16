@@ -7,6 +7,20 @@ import re
 import stat
 
 
+def validate_sdsp_listener(data):
+    listener = data.get('sdsp_listener')
+    if (not isinstance(listener, dict) or set(listener) != {'unit', 'root'} or
+            not isinstance(listener['unit'], str) or
+            not re.fullmatch('[A-Za-z0-9_][A-Za-z0-9_.@-]*[.]service', listener['unit']) or
+            listener['unit'] in data.get('sensor_consumers', []) or
+            listener['unit'] in {data.get(key) for key in ('unit', 'tracking_unit', 'desktop_unit', 'viewer_unit')}):
+        raise ValueError('SDSP listener requires one distinct, explicitly identified service')
+    root = listener['root']
+    if (not isinstance(root, str) or not Path(root).is_absolute() or
+            any(c.isspace() for c in root) or '\0' in root or '..' in Path(root).parts):
+        raise ValueError('SDSP listener requires its existing absolute registry root')
+
+
 def load(path):
     path = Path(path)
     if not path.is_absolute():
@@ -67,17 +81,7 @@ def load(path):
             any(not isinstance(unit, str) or not re.fullmatch('[A-Za-z0-9_][A-Za-z0-9_.@-]*[.]service', unit)
                 for unit in consumers) or len(set(consumers)) != len(consumers)):
         raise ValueError('Sensor consumers must be unique explicit system service names')
-    listener = data['sdsp_listener']
-    if (not isinstance(listener, dict) or set(listener) != {'unit', 'root'} or
-            not isinstance(listener['unit'], str) or
-            not re.fullmatch('[A-Za-z0-9_][A-Za-z0-9_.@-]*[.]service', listener['unit']) or
-            listener['unit'] in consumers or
-            listener['unit'] in {data.get(key) for key in ('unit', 'tracking_unit', 'desktop_unit', 'viewer_unit')}):
-        raise ValueError('SDSP listener requires one distinct, explicitly identified service')
-    root = listener['root']
-    if (not isinstance(root, str) or not Path(root).is_absolute() or
-            any(c.isspace() for c in root) or '\0' in root or '..' in Path(root).parts):
-        raise ValueError('SDSP listener requires its existing absolute registry root')
+    validate_sdsp_listener(data)
     owner = data['desktop_owner']
     if not isinstance(owner, dict) or not isinstance(owner.get('argv'), list) or not owner['argv']:
         raise ValueError('Exact desktop compositor argv is required')
