@@ -283,6 +283,7 @@ def start(seconds, gain, driver_directory=None, controller_plan=None, controller
             'desktop_before': active(DESKTOP), 'viewer_before': active(VIEWER),
             'scene_mode': SCENE['mode'],
             'profile': ({'path': PROFILE['_path'], 'id': PROFILE['id']} if PROFILE else None),
+            'sdsp_listener': PROFILE['sdsp_listener'],
             'cleanup_complete': False, 'tracking_start_requested': False}
     raw = PREFIX / 'tracking/runs' / trial
     raw.mkdir(mode=0o700, parents=True)
@@ -354,7 +355,7 @@ def start(seconds, gain, driver_directory=None, controller_plan=None, controller
     try:
         data.update(stop_desktop())
         save(data)
-        pause_sensor_consumers(data, save, PROFILE.get('sensor_consumers', []))
+        pause_sensor_consumers(data, save, PROFILE.get('sensor_consumers', []), data['sdsp_listener'])
         runpy.run_path(str(UTILITIES / 'cleanup'))['snapshot'](trial, 'desktop-first-exit')
         deadline = time.monotonic() + 5
         while True:
@@ -375,8 +376,8 @@ def start(seconds, gain, driver_directory=None, controller_plan=None, controller
             time.sleep(0.1)
         UNIT_PATH.write_text(HEADER + f'''[Unit]
 Description=Native SteamVR and Steam VR UI on MIX (isolated candidate)
-After=systemd-user-sessions.service systemd-logind.service a081-sensors-files.service
-Requires=systemd-logind.service a081-sensors-files.service
+After=systemd-user-sessions.service systemd-logind.service
+Requires=systemd-logind.service
 Conflicts=getty@tty7.service
 
 [Service]

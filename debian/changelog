@@ -1,3 +1,11 @@
+xr-session-manager (0.3.2) unstable; urgency=medium
+
+  * Hand off the identified resident SDSP listener for the managed XR session.
+  * Preserve the resident registry and board mappings alongside direct DSP libraries.
+  * Restore prior sensor services only after the session releases SDSP ownership.
+
+ -- bits <bigbits@hackx.cc>  Tue, 17 Nov 2026 03:09:54 +0800
+
 xr-session-manager (0.3.1) unstable; urgency=medium
 
   * Own the stock 800 Hz direct IMU producer and head consumer in one session.

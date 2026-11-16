@@ -17,6 +17,15 @@ src/ 导自已发布的 controller-production-runtime 会话包，integration/ �
 
 当前迁移不自动启用竞争采集、切换活动运行时或写设备启动分区；已有验证基线继续保留。
 
+原厂 800 Hz direct IMU 路径要求 profile 的 `sdsp_listener` 显式指定既有
+传感器文件服务的 `unit` 和原 `-R` 的 `root`，不能仅按进程名猜测所有权。
+启动依次暂停 `sensor_consumers` 和该服务，确认 SDSP 文件描述符释放后，
+由同一追踪监督器启动唯一监听器。退出按相反顺序恢复原活动、启用及 mask 状态。
+会话临时 root 保留原 `sensors`、`socinfo`、`acdb` 映射，只将 `dsp/slpi`
+连接到安装的 direct 运行库；不复制或公开每台设备的 registry 和标定。
+`/etc` 中的服务通过本会话临时条件暂停，避免低优先级 runtime mask 失效。
+未知 SDSP 所有者会中止启动；退出未释放所有权时保留暂停并报告恢复失败。
+
 现有会话入口保留已用系统的受控检查与显式参数。新发行版的路径、桌面单元和运行资源需在型号 profile 中配置并验证；包安装不将其视为已完成的一体机运行环境。
 
 

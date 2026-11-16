@@ -7,6 +7,7 @@ import signal
 import stat
 import subprocess
 import time
+from sensor_consumers import require_sdsp_released
 
 
 DAEMON = Path('/usr/bin/xr-hexagonrpcd')
@@ -44,6 +45,7 @@ class ImuSession:
         self.socket = Path(data['producer_done'] + '.sock')
         self.process = None
         self.socket_identity = None
+        self.runtime_root = None
         self.result = {'started': False, 'sample_period_us': 1250,
                        'sampling_verified': False, 'source': 'stock-see-direct'}
 
@@ -59,9 +61,26 @@ class ImuSession:
             raise ValueError('SEE endpoint directory must be root-owned')
         if os.path.lexists(self.socket):
             raise RuntimeError('SEE endpoint already exists; refusing another owner')
-        runtime = self.tracking / 'stock-runtime/qcom'
-        if not runtime.is_dir():
-            raise RuntimeError('Missing installed SEE runtime assets')
+        require_sdsp_released()
+        # The listener also serves persistent sensor registry and board files.
+        # Keep the resident mappings at their original locations, combining
+        # them with the direct-channel DSP libraries in a private runtime root.
+        resident = Path(self.data['sdsp_listener']['root'])
+        libraries = self.tracking / 'stock-runtime/qcom/dsp/slpi'
+        for path in (resident, resident / 'sensors', resident / 'sensors/registry', libraries):
+            info = path.stat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                raise RuntimeError('Missing or untrusted SEE runtime directory: ' + str(path))
+        runtime = Path(self.data['producer_done'] + '.see-root')
+        runtime.mkdir(mode=0o700)
+        self.runtime_root = runtime
+        for name in ('sensors', 'socinfo', 'acdb'):
+            # Preserve absent optional mappings as absent rather than supply
+            # unrelated defaults. No registry or calibration file is copied.
+            (runtime / name).symlink_to(resident / name, target_is_directory=True)
+        (runtime / 'dsp').mkdir(mode=0o700)
+        (runtime / 'dsp/slpi').symlink_to(libraries, target_is_directory=True)
+        self.result.update(registry_root=str(resident), dsp_library_root=str(libraries))
         env = dict(os.environ, **sensor_ids(), XR_SEE_LOW_LATENCY='1',
                    XR_SEE_IMU_SOCKET=str(self.socket))
         for key in ('A081_QVR_IMU_HZ', 'A081_QVR_IIO_TO_ANDROID', 'XR_HEAD_IMU_SOURCE'):
@@ -119,6 +138,16 @@ class ImuSession:
                 self.result.setdefault('cleanup_errors', []).append('source_left_endpoint')
             else:
                 self.result.setdefault('cleanup_errors', []).append('endpoint_identity_changed')
+        if self.runtime_root is not None:
+            require_sdsp_released()
+            # Remove only our links and empty directories, never their targets.
+            for name in ('sensors', 'socinfo', 'acdb', 'dsp/slpi'):
+                path = self.runtime_root / name
+                if path.is_symlink():
+                    path.unlink()
+            if (self.runtime_root / 'dsp').exists():
+                (self.runtime_root / 'dsp').rmdir()
+            self.runtime_root.rmdir()
         self.result['pass'] = self.result['started'] and self.result.get('exit') == 0 and not self.result.get('cleanup_errors')
         self.result['completed_monotonic_ns'] = time.monotonic_ns()
         (Path(self.data['raw']) / 'imu-session-result.json').write_text(json.dumps(self.result, indent=2) + '\n')

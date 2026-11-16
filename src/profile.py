@@ -18,7 +18,7 @@ def load(path):
     data = json.loads(payload)
     required = {'format', 'id', 'user', 'uid', 'gid', 'home', 'rootfs_id', 'prefix',
                 'runtime_directory', 'unit', 'tracking_unit', 'desktop_unit',
-                'desktop_owner', 'steamvr', 'system_icd', 'kms_icd', 'utilities', 'scene'}
+                'desktop_owner', 'steamvr', 'system_icd', 'kms_icd', 'utilities', 'scene', 'sdsp_listener'}
     if not required <= data.keys() or data['format'] != 'qiyu-vr-session-profile-v1':
         raise ValueError('Unexpected session profile schema')
     if not re.fullmatch('[a-z0-9][a-z0-9-]{0,47}', data['id']):
@@ -67,6 +67,17 @@ def load(path):
             any(not isinstance(unit, str) or not re.fullmatch('[A-Za-z0-9_][A-Za-z0-9_.@-]*[.]service', unit)
                 for unit in consumers) or len(set(consumers)) != len(consumers)):
         raise ValueError('Sensor consumers must be unique explicit system service names')
+    listener = data['sdsp_listener']
+    if (not isinstance(listener, dict) or set(listener) != {'unit', 'root'} or
+            not isinstance(listener['unit'], str) or
+            not re.fullmatch('[A-Za-z0-9_][A-Za-z0-9_.@-]*[.]service', listener['unit']) or
+            listener['unit'] in consumers or
+            listener['unit'] in {data.get(key) for key in ('unit', 'tracking_unit', 'desktop_unit', 'viewer_unit')}):
+        raise ValueError('SDSP listener requires one distinct, explicitly identified service')
+    root = listener['root']
+    if (not isinstance(root, str) or not Path(root).is_absolute() or
+            any(c.isspace() for c in root) or '\0' in root or '..' in Path(root).parts):
+        raise ValueError('SDSP listener requires its existing absolute registry root')
     owner = data['desktop_owner']
     if not isinstance(owner, dict) or not isinstance(owner.get('argv'), list) or not owner['argv']:
         raise ValueError('Exact desktop compositor argv is required')

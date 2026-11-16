@@ -15,6 +15,10 @@
   "sensor_consumers": [
     "iio-sensor-proxy.service"
   ],
+  "sdsp_listener": {
+    "unit": "a081-sensors-files.service",
+    "root": "/usr/share/qcom/sm8250/iqiyi/a081"
+  },
   "desktop_owner": {
     "executable": "/usr/bin/kylin-wlcom",
     "user_unit": "kylin-wlcom.service",
