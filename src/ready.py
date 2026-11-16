@@ -164,6 +164,8 @@ else:
     scene_env['VK_DRIVER_FILES'] = SYSTEM_ICD
     scene_env.pop('TU_A081_KMS_DEVICE', None)
     scene_env.update(SCENE.get('environment', {}))
+    from runtime_passthrough import scene_environment
+    scene_environment(PROFILE, data, scene_env)
     executable = Path(SCENE['argv'][0])
     if not executable.is_file() or not os.access(executable, os.X_OK):
         raise RuntimeError('Missing executable native scene: ' + str(executable))

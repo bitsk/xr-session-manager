@@ -13,6 +13,7 @@ import stat
 import struct
 import threading
 import time
+from runtime_passthrough import read_status as read_passthrough_status
 
 RUNTIME = Path('/run/xr-session')
 PREFERENCES = Path('/etc/xr/session-controls.json')
@@ -109,9 +110,10 @@ class Controls:
             saved = json.loads(PREFERENCES.read_text())
             self.preferences.update(self.validate(saved))
         self.available_hands = bool(hands.enabled)
-        # Native MIX runtime currently advertises OPAQUE only. A camera config
-        # file is not evidence of runtime passthrough support.
+        # Startup remains opaque until the current runtime session reports readiness.
         self.available_passthrough = False
+        self.passthrough_runtime = None
+        self.next_passthrough_poll = 0
         if not self.available_hands:
             self.preferences['hand_tracking_enabled'] = False
         if not self.available_passthrough:
@@ -170,6 +172,7 @@ class Controls:
         return dict(schema=1, revision=self.revision, session_active=not self.stopped.is_set(),
                     preferences=self.preferences, capabilities=dict(hand_tracking=self.available_hands,
                     passthrough=self.available_passthrough, double_tap=self.available_passthrough),
+                    passthrough_runtime=self.passthrough_runtime,
                     hand_service_started=self.hands.started, last_error=self.last_error,
                     double_tap_ready=self.head is not None and
                     0 <= time.monotonic_ns()-self.last_imu_ns < 100_000_000,
@@ -183,7 +186,23 @@ class Controls:
         self.publish()
         self.thread.start()
 
+    def refresh_passthrough(self):
+        now = time.monotonic()
+        if now < self.next_passthrough_poll:
+            return
+        self.next_passthrough_poll = now + .5
+        self.passthrough_runtime = read_passthrough_status(self.profile, self.session)
+        available = bool(self.passthrough_runtime and self.passthrough_runtime.get('available') is True)
+        if available != self.available_passthrough:
+            self.available_passthrough = available
+            self.revision += 1
+            if not available:
+                self.preferences.update(passthrough_enabled=False, double_tap_enabled=False)
+                self.tap.reset()
+        self.publish()
+
     def apply(self, changes, reason='control-center'):
+        self.refresh_passthrough()
         changes = self.validate(changes)
         values = {**self.preferences, **changes}
         if values['input_mode'] == 'hands' and changes.get('hand_tracking_enabled') is not False:
@@ -259,6 +278,7 @@ class Controls:
 
     def run(self):
         while not self.stopped.is_set():
+            self.refresh_passthrough()
             if self.hands.started and not self.hands.result.get('pass',True) and not self.hands.transitioning:
                 self.last_error=self.hands.result.get('error','Hand tracking service failed')
                 self.preferences['hand_tracking_enabled']=False

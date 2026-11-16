@@ -13,6 +13,7 @@ from common import PROGRAMS
 from common import PREFIX, UNIT, current, PROFILE, GID
 from hand_session import HandSession
 from xr_controls import Controls
+from runtime_passthrough import producer_environment
 from controller_session import ControllerSession
 
 assert os.geteuid() == 0
@@ -90,7 +91,7 @@ try:
             '--cdsp-daemon', str(tracking / 'hexagonrpcd-a081')],
             dict(os.environ, A081_QVR_TRACKING_SOCKET=data['raw_socket'],
                  A081_QVR_IMU_HISTORY=data['producer_done'] + '.imu',
-                 A081_QVR_IMU_READER_GID=str(GID), **controller_env, **hands.environment()))
+                 A081_QVR_IMU_READER_GID=str(GID), **controller_env, **hands.environment(), **producer_environment(PROFILE)))
     source_ended = None
     while producer.poll() is None and not stopping:
         if time.monotonic() >= next_runtime_log_discard:

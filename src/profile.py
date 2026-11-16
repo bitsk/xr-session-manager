@@ -85,6 +85,8 @@ def load(path):
         if (not re.fullmatch('[A-Z_][A-Z0-9_]*', key) or not isinstance(value, str) or
                 '\0' in value or '\n' in value):
             raise ValueError('Invalid desktop owner environment')
+    from runtime_passthrough import validate as validate_passthrough
+    validate_passthrough(data)
     scene = data['scene']
     if scene.get('mode') not in ('steam', 'command'):
         raise ValueError('Scene mode must be steam or command')

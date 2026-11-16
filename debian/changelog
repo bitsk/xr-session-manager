@@ -1,3 +1,9 @@
+xr-session-manager (0.2.1) unstable; urgency=medium
+
+  * Activate runtime-owned passthrough and gate controls on live session status.
+
+ -- bits <bigbits@hackx.cc>  Mon, 16 Nov 2026 17:26:14 +0800
+
 xr-session-manager (0.2.0) unstable; urgency=medium
 
   * Provide device assets and controls explicitly; disable native passthrough until the runtime implements it.
