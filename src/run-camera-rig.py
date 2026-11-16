@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Bounded real A081 camera bring-up using the kernel-validated GPIO barrier.
+"""Bounded real camera bring-up using explicit board synchronization controls.
 
 Reuses the recipe verified in camera-barrier-r1/capture-barrier.py, with
 the XR V4L2 input component owning image buffers. No exposure time is invented.
@@ -37,7 +37,7 @@ parser.add_argument('--timing', action='store_true', help='Use the kernel-accept
 parser.add_argument('--visual-plugin', type=Path, help='Original QVR consumer in the private CDSP process')
 parser.add_argument('--cdsp-runner', type=Path)
 parser.add_argument('--cdsp-daemon', type=Path)
-parser.add_argument('--gate-seconds', type=float, default=2, help='Bounded real FSIN gate duration, 0 until explicit stop, or at most 300 seconds')
+parser.add_argument('--gate-seconds', type=float, default=2, help='Capture acceptance duration, 0 until explicit stop, or at most 300 seconds')
 parser.add_argument('--gain', type=int, choices=(16, 64), default=16)
 args = parser.parse_args()
 os.environ.pop('A081_PASSTHROUGH_CAMERA_NODES', None)
@@ -82,10 +82,12 @@ base, executable = args.base.resolve(), args.capture.resolve()
 require_device(PROFILE)
 rig = camera_rig(PROFILE)
 external_fsin = rig['synchronization'] == 'external-fsin'
+sensor_master = rig['synchronization'] == 'sensor-master'
 active_gpio, fsin_gpio = rig.get('active_gpio'), rig.get('fsin_gpio')
-sensor_sync_mode = 2 if external_fsin else 0
 if not external_fsin and (startup_ae or three_phase):
-    parser.error('Free-running capture does not use the external-FSIN AE/three-phase protocol')
+    parser.error('The selected synchronization mode does not use the external-FSIN AE/three-phase protocol')
+if sensor_master and not args.timing:
+    parser.error('The sensor-master candidate requires real QCFT timing capture')
 transport = PROFILE.get('controller_transport', {'type': 'nordic-spi'})
 if passthrough_mode == '1' and not rig['rgb_passthrough']:
     parser.error('The selected board profile has no RGB passthrough path')
@@ -200,6 +202,11 @@ out = Path(tempfile.mkdtemp(prefix='camera-rig-', dir=base / 'runs'))
 # each OV7251 module's resolutionData register_tables[21]. Slot/PHY identities
 # retain the existing electrical mapping; this is not a new lens observation.
 slots = [dict(slot) for slot in rig['slots']]
+for slot in slots:
+    if sensor_master:
+        slot['frame_synchronization'] = 1 if slot['id'] == rig['master_slot'] else 2
+    else:
+        slot['frame_synchronization'] = 2 if external_fsin else 0
 saved_control_names = ('exposure', 'gain', 'frame_synchronization', 'vertical_blanking',
                        'horizontal_flip', 'vertical_flip')
 result = dict(kernel=platform.release(), slots=slots, events=[],
@@ -208,6 +215,11 @@ result = dict(kernel=platform.release(), slots=slots, events=[],
               nordic_power_untouched=True)
 result['qcft_requested'] = args.timing
 result['synchronization'] = rig['synchronization']
+if sensor_master:
+    result['sensor_master_candidate'] = dict(master_slot=rig['master_slot'],
+        slave_slots=[s['id'] for s in slots if s['id'] != rig['master_slot']],
+        required_first_frame_mask=0xf, first_frame_barrier_passed=False,
+        optical_sync_verified=False, frame_group_tolerance_unchanged=True)
 result['camera_ownership'] = dict(media_device=media_device,
     device_nodes={f'{os.major(dev)}:{os.minor(dev)}': names for dev, names in camera_devices.items()},
     owners_before=camera_owners_before)
@@ -542,6 +554,7 @@ try:
 
         exposure_lines = controller_exposure_lines if i >= 2 else 250
         gain = controller_gain if i >= 2 else args.gain
+        sensor_sync_mode = slot['frame_synchronization']
         run(['v4l2-ctl', '-d', sd, '-c', f'frame_synchronization={sensor_sync_mode},exposure={exposure_lines},gain={gain},'
              f"horizontal_flip={slot['horizontal_flip']},vertical_flip={slot['vertical_flip']}"])
         # The driver applies cached standard controls after the mode register
@@ -670,7 +683,8 @@ try:
     startup_begin = time.monotonic()
     limit, seen = startup_begin + startup_budget, 0
     first_frame_mask = 0xe if external_fsin else 0xf
-    event('first_frame_wait_begin', budget_seconds=startup_budget, visual=visual)
+    event('first_frame_wait_begin', budget_seconds=startup_budget, visual=visual,
+          required_mask=first_frame_mask)
     while seen & first_frame_mask != first_frame_mask:
         if stop_requested:
             raise StopRequested()
@@ -690,12 +704,16 @@ try:
             time.sleep(.002)
     if stop_requested:
         raise StopRequested()
-    event('first_frame_wait_complete', budget_seconds=startup_budget,
+    event('first_frame_wait_complete', budget_seconds=startup_budget, seen_mask=seen,
           startup_elapsed_seconds=time.monotonic() - startup_begin)
     if external_fsin:
         event('gate_raise_call_before', seen_mask=seen)
         request.set_value(fsin_gpio, Value.ACTIVE)
         event('gate_raise_call_after')
+    elif sensor_master:
+        result['sensor_master_candidate']['first_frame_barrier_passed'] = True
+        event('sensor_master_candidate_acceptance_begin', seen_mask=seen,
+              master_slot=rig['master_slot'], optical_sync_verified=False)
     else:
         event('free_running_acceptance_begin', seen_mask=seen)
     gate_after_ns = result['events'][-1]['boottime_ns']
@@ -703,7 +721,8 @@ try:
         start_nordic('final_capture')
     if visual:
         # Startup acceptance boundary: an actual GPIO call in FSIN mode,
-        # or a host timestamp in free-running mode. Never a substitute for SOF.
+        # or a host timestamp after all four first SOFs in the other modes.
+        # Neither is a substitute for QCFT SOF validity or frame-group checks.
         assert os.write(stop_write, b'G' + struct.pack('=Q', gate_after_ns)) == 9
     result['gate_barrier_passed'] = external_fsin
     result['capture_acceptance_started'] = True

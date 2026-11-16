@@ -43,8 +43,16 @@ def validate_device(profile):
     if not isinstance(rig, dict) or rig.get('camss') != 'ac6a000.camss':
         raise ValueError('Explicit CAMSS identity required')
     synchronization = rig.get('synchronization')
-    if synchronization not in ('external-fsin', 'free-running'):
+    if synchronization not in ('external-fsin', 'free-running', 'sensor-master'):
         raise ValueError('Explicit camera synchronization mode required')
+    if synchronization == 'sensor-master':
+        # VR700 CamX selects sensor 2's master settings; this candidate uses
+        # the matching shipped OV7251 slave table for the other slots. It is
+        # an opt-in wiring candidate, not proof of optical synchronization.
+        if model != 'vr700' or type(rig.get('master_slot')) is not int or rig['master_slot'] != 2:
+            raise ValueError('Sensor-master candidate requires VR700 master slot 2')
+    elif 'master_slot' in rig:
+        raise ValueError('A master slot requires sensor-master synchronization')
     gpio_fields = ('gpio_chip', 'gpio_label', 'active_gpio', 'fsin_gpio')
     if synchronization == 'external-fsin':
         if (not re.fullmatch(r'/dev/gpiochip[0-9]+', rig.get('gpio_chip', '')) or
@@ -54,7 +62,7 @@ def validate_device(profile):
         if any(type(v) is not int or not 0 <= v < 180 for v in pins) or len(set(pins)) != 2:
             raise ValueError('Distinct camera-active and FSIN GPIOs required')
     elif any(key in rig for key in gpio_fields):
-        raise ValueError('Free-running cameras must not select control GPIOs')
+        raise ValueError('Only external-FSIN cameras may select control GPIOs')
     transport = profile.get('controller_transport', {})
     if not isinstance(transport, dict) or transport.get('type') not in ('nordic-spi', 'uart'):
         raise ValueError('Explicit controller transport required')
