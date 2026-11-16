@@ -13,7 +13,8 @@ from common import PREFIX, UNIT, current, PROFILE, GID
 from hand_session import HandSession
 from xr_controls import Controls
 from runtime_passthrough import producer_environment
-from controller_session import ControllerSession
+from controller_session import ControllerSession, fastrpc_snapshot
+from imu_session import ImuSession
 
 assert os.geteuid() == 0
 data = current()
@@ -26,6 +27,7 @@ processes, logs = {}, []
 result = {'trial': data['trial'], 'gate_seconds': data['seconds'], 'gain_v4l2': data['gain_v4l2'],
           'physical_accuracy_verified': False, 'controllers_started': False}
 controller = ControllerSession(data, PREFIX)
+imu = ImuSession(data, tracking)
 hands = HandSession(PROFILE)
 controls = Controls(PROFILE, data, hands)
 control_started = False
@@ -65,6 +67,10 @@ def finish(name, seconds):
 
 try:
     head_plugin = Path(PROFILE.get('head_tracking_plugin', str(tracking / 'liba081-qvr-client-live-stream.so')))
+    result['dsp_before'] = fastrpc_snapshot(raw, 'before')
+    if result['dsp_before']['rc']:
+        raise RuntimeError('DSP buffers or CDSP owners remain before session start')
+    imu_env = imu.start()
     controller_env = controller.start()
     result['controllers_started'] = controller.result['started']
     relay = spawn('relay', ['python3', str(PROGRAMS / 'relay.py'), '--source', data['raw_socket'],
@@ -86,7 +92,8 @@ try:
             '--cdsp-daemon', str(tracking / 'hexagonrpcd-a081')],
             dict(os.environ, A081_QVR_TRACKING_SOCKET=data['raw_socket'],
                  A081_QVR_IMU_HISTORY=data['producer_done'] + '.imu',
-                 A081_QVR_IMU_READER_GID=str(GID), **controller_env, **hands.environment(), **producer_environment(PROFILE)))
+                 A081_QVR_IMU_READER_GID=str(GID), **controller_env, **hands.environment(),
+                 **producer_environment(PROFILE), **imu_env))
     source_ended = None
     while producer.poll() is None and not stopping:
         if time.monotonic() >= next_runtime_log_discard:
@@ -115,6 +122,8 @@ try:
                 # DMA/IIO/GPIO cleanup. Allow that bounded normal drain.
                 if source_ended is None:
                     source_ended = time.monotonic()
+        if imu.check() and source_ended is None:
+            source_ended = time.monotonic()
         if source_ended is not None and time.monotonic() - source_ended > 55:
             raise RuntimeError('Producer did not finish after source disconnected')
         time.sleep(0.05)
@@ -129,9 +138,23 @@ finally:
     controls.close()
     result['hand_tracking'] = hands.stop()
     finish('producer', 55)
+    try:
+        result['imu'] = imu.stop()
+        if not result['imu']['pass']:
+            result.setdefault('cleanup_errors', []).append('imu_session')
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+        result.setdefault('cleanup_errors', []).append('imu_session: ' + str(error))
     result['controller'] = controller.stop()
     if not result['controller']['pass']:
         result.setdefault('cleanup_errors', []).append('controller_session')
+    # Head, direct IMU and controller consumers have all exited. A CDSP-only
+    # wrapper cannot require global DMA zero while the SDSP producer is live.
+    try:
+        result['dsp_after'] = fastrpc_snapshot(raw)
+        if result['dsp_after']['rc']:
+            result.setdefault('cleanup_errors', []).append('dsp_not_reclaimed')
+    except (OSError, ValueError, RuntimeError) as error:
+        result.setdefault('cleanup_errors', []).append('dsp_after: ' + str(error))
     # Closing the output socket immediately clears the driver's full pose;
     # stale samples also expire independently after the unchanged 100 ms gate.
     finish('relay', 3)

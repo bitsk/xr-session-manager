@@ -43,14 +43,13 @@ def forward(number, _frame):
 
 signal.signal(signal.SIGTERM, forward)
 signal.signal(signal.SIGINT, forward)
-segments = total = size = discarded = journal_size = 0
+segments = total = size = discarded = 0
 output = None
 storage_error = None
 next_space_check = 0
 recording = os.environ.get("XR_DIAGNOSTIC_LOGS") == "1"
 operational_events = []
 error_events = []
-journal = Path(str(a.log) + '.iio-save')
 try:
     while True:
         # A child can emit a huge line: bound both memory and each segment.
@@ -60,15 +59,9 @@ try:
         if len(line) <= 8192 and (re.search(rb"(?:^| )rc=-?[1-9][0-9]*(?: |$)", line) or line.startswith((b"ERROR", b"FATAL", b"Traceback"))):
             error_events.append(line.decode("utf-8", errors="replace").strip())
             error_events = error_events[-8:]
-        if line.startswith((b"A081_QVR_OPENVR_RESULT", b"stage=imu_input_summary ", b"stage=imu-live exit=")) and len(line) <= 8192:
+        if line.startswith((b"A081_QVR_OPENVR_RESULT", b"stage=imu_input_summary ", b"stage=imu-live exit=", b"stage=see_config ", b"stage=see_cleanup ", b"stage=see_close ")) and len(line) <= 8192:
             operational_events.append(line.decode("utf-8", errors="replace").strip())
             operational_events = operational_events[-8:]
-        # IIO rollback is operational state, independent of optional log rotation.
-        if line.startswith(b'stage=iio_save rc=0 ') and journal_size + len(line) <= 65536:
-            try:
-                with journal.open('ab', buffering=0) as saved: saved.write(line)
-                journal_size += len(line)
-            except OSError as error: storage_error = str(error)
         if recording:
             try:
                 if time.monotonic() >= next_space_check:

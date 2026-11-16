@@ -52,8 +52,8 @@ Diagnostic text logs are **off by default**. Use `sudo xr-session recording --lo
 and independently `--raw on` only for an explicit diagnostic session. Inspect with
 `xr-session recording`; disable both with `sudo xr-session recording --logs off --raw off`.
 Changes apply after the normal XR session restart. Operational exit results and
-IIO recovery state remain available while text logs are off. When enabled, text log pipes retain first/previous/current segments of at most 256 KiB each.
-IIO restore state is kept separately from optional logs. `xr-retention.timer`
+direct IMU cleanup counters remain available while text logs are off. When enabled, text log pipes retain first/previous/current segments of at most 256 KiB each.
+`xr-retention.timer`
 checks once a minute: at most eight completed run directories, seven days and
 512 MiB total across the managed roots. Live processes, mounts and a two-minute
 startup grace are protected; any budget held by protected runs is reported in
@@ -101,3 +101,21 @@ Packaged drivers, head plugins and controller launchers follow the installed
 system packages. The boot service reads the profile on each start and does not
 embed their hashes. Runtime selection, configuration and diagnostic records do not require or emit
 content digests, including explicitly selected experimental components.
+
+## Stock direct IMU session
+
+The normal A081 session uses one stock SEE direct channel at a fixed 1250 µs
+period (800 Hz). The supervisor starts the SDSP plugin from `xr-device-io`,
+waits for its private endpoint, then starts the existing camera/CDSP head owner.
+SEE SUIDs are read from kernel sensor identity attributes; no IIO buffer is
+opened and no ordinary sampling-rate setting is changed. The head consumes
+the direct stream and publishes the same observed IMU history to the runtime.
+There is no source or rate selection and no parallel 500/1000 Hz mode.
+
+Listening establishes endpoint readiness only. Sensor delivery is established
+by the connected head consumer; actual frequency and latency still require
+measurement. Normal stop closes the head, then the SDSP producer, then the
+remaining controller consumers and checks final FastRPC memory reclamation.
+The installed firmware/root sensor listener remains owned by the system.
+Changes are reversible through Git and rebuilding the selected source revision;
+this path does not generate or retain alternative sensor packages.

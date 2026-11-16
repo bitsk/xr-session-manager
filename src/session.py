@@ -121,9 +121,6 @@ def cleanup(trial):
     data['pose_watch_status'] = ('failed' if 'pose_watch' in validation_errors else 'passed') if pose_watch_started else 'not_started'
     if not pose_watch_started:
         skipped.append('pose_watch_not_started')
-    result = subprocess.run(['python3', str(UTILITIES / 'iio-access'), 'recover'])
-    if result.returncode:
-        errors.append('iio_recover')
     errors.extend(restore_sensor_consumers(data, save))
     # This candidate always returns to the proven maintenance desktop. Keep
     # shutdown/reboot free of a new display startup.
@@ -240,7 +237,8 @@ def start(seconds, gain, driver_directory=None, controller_plan=None, controller
     gamescope = selected_gamescope()['binary']
     reaper = Path(gamescope).parent / 'gamescopereaper'
     for path in (str(STEAMVR / 'bin/linuxarm64/vrserver'), str(STEAMVR / 'bin/linuxarm64/vrstartup'),
-                 KMS_ICD, str(UTILITIES / 'iio-access'), str(UTILITIES / 'cleanup'),
+                 KMS_ICD, str(UTILITIES / 'cleanup'), '/usr/bin/xr-hexagonrpcd',
+                 '/usr/lib/aarch64-linux-gnu/xr/device-io/libxr-see-low-latency.so',
                  gamescope, str(reaper), '/usr/bin/Xwayland', '/usr/bin/xset', '/usr/bin/chvt'):
         if not Path(path).is_file():
             raise RuntimeError('Missing dependency: ' + path)
@@ -375,7 +373,6 @@ def start(seconds, gain, driver_directory=None, controller_plan=None, controller
             if time.monotonic() >= deadline:
                 raise RuntimeError('Steam remains outside the stopped desktop; leave it untouched')
             time.sleep(0.1)
-        run('python3', str(UTILITIES / 'iio-access'), 'prepare')
         UNIT_PATH.write_text(HEADER + f'''[Unit]
 Description=Native SteamVR and Steam VR UI on MIX (isolated candidate)
 After=systemd-user-sessions.service systemd-logind.service a081-sensors-files.service

@@ -618,8 +618,10 @@ try:
         env['A081_PASSTHROUGH_EXPORT_DIRECTORY'] = str(export_dir)
     command = [str(executable), '--camera-capture']
     if visual:
-        env.update(A081_QVR_VISUAL='qcft', A081_QVR_CVP_MODE='disabled', A081_QVR_IMU_HZ='500',
-                   A081_QVR_IIO_TO_ANDROID='1,2,3', A081_QVR_CONFIG6=str(base / 'config6-cvp-disabled.xml'),
+        for name in ('A081_QVR_IMU_HZ', 'A081_QVR_IIO_TO_ANDROID', 'XR_HEAD_IMU_SOURCE'):
+            env.pop(name, None)
+        env.update(A081_QVR_VISUAL='qcft', A081_QVR_CVP_MODE='disabled',
+                   A081_QVR_CONFIG6=str(base / 'config6-cvp-disabled.xml'),
                    A081_QVR_CALIBRATION=str(base / 'input-config/calibration.xml'))
         command = ['bash', str(args.cdsp_runner), str(base), 'imu-live',
                    str(args.cdsp_daemon), str(args.visual_plugin)]

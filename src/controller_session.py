@@ -57,15 +57,17 @@ def prepare_sdk_mountpoints(plan):
     return result
 
 
-def shared_cdsp_after(directory):
-    """The existing global DMA/FD check, after both head and SDK PDs exit."""
+def fastrpc_snapshot(directory, phase='after'):
+    """Global DMA/CDSP-FD check before acquisition or after all owners exit."""
+    if phase not in ('before', 'after'):
+        raise ValueError('Unexpected FastRPC snapshot phase')
     directory = Path(directory)
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + (3 if phase == 'after' else 0)
     attempts = 0
     while True:
         attempts += 1
         raw = Path('/sys/kernel/debug/dma_buf/bufinfo').read_text()
-        (directory / 'dma-after.txt').write_text(raw)
+        (directory / ('dma-' + phase + '.txt')).write_text(raw)
         if 'exp_name' not in raw or not re.search(r'^Total \d+ objects, \d+ bytes$', raw, re.M):
             raise RuntimeError('Unknown DMA exporter report; cannot verify reclamation')
         buffers = []
@@ -82,16 +84,16 @@ def shared_cdsp_after(directory):
                 pass
         ok = not buffers and not fds
         if attempts == 1:
-            (directory / 'dma-after-first.txt').write_text(raw)
-            (directory / 'dma-after-first.json').write_text(json.dumps(
+            (directory / ('dma-' + phase + '-first.txt')).write_text(raw)
+            (directory / ('dma-' + phase + '-first.json')).write_text(json.dumps(
                 {'fastrpc_buffers': buffers, 'cdsp_fds': fds, 'zero': ok}, indent=2) + '\n')
         if ok or time.monotonic() >= deadline:
             break
         time.sleep(0.1)
-    result = {'phase': 'after', 'rc': 0 if ok else 1, 'fastrpc_objects': len(buffers),
+    result = {'phase': phase, 'rc': 0 if ok else 1, 'fastrpc_objects': len(buffers),
               'fastrpc_bytes': sum(b['bytes'] for b in buffers), 'buffers': buffers,
               'open_cdsp_fds': fds, 'attempts': attempts}
-    (directory / 'dma-after.json').write_text(json.dumps(result, indent=2) + '\n')
+    (directory / ('dma-' + phase + '.json')).write_text(json.dumps(result, indent=2) + '\n')
     return result
 
 
@@ -278,7 +280,7 @@ class ControllerSession:
             self.result[name + '_exit'] = process.returncode
         if self.plan and self.plan['camera_env'].get('A081_CONTROLLER_SHARED_CDSP') == '1':
             try:
-                final_cdsp = shared_cdsp_after(self.data['raw'])
+                final_cdsp = fastrpc_snapshot(self.data['raw'])
                 self.result['shared_cdsp_after'] = final_cdsp
                 if final_cdsp['rc']:
                     self.result.setdefault('cleanup_errors', []).append('shared_cdsp_not_reclaimed')
