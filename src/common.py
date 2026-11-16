@@ -123,7 +123,15 @@ def environment(data):
     })
     env.update(data.get('diagnostic_recording', diagnostic_recording()))
     env['XR_SYSTEM_CONTROLS_COMMAND'] = json.dumps(['/usr/bin/xr-session', 'controls'])
-    env['XR_CONTROLLER_MODEL_DIR'] = '/usr/share/xr/devices/a081/controllers'
+    env.pop('XR_CONTROLLER_MODEL_DIR', None)
+    model_directory = PROFILE.get('controller_models_directory')
+    if model_directory is None and PROFILE.get('device', {}).get('id', 'a081') == 'a081':
+        model_directory = '/usr/share/xr/devices/a081/controllers'
+    if model_directory:
+        env['XR_CONTROLLER_MODEL_DIR'] = model_directory
+    if PROFILE.get('device'):
+        env['XR_DEVICE'] = PROFILE['device']['id']
+        env['XR_DEVICE_PROFILE'] = PROFILE['_path']
     env['XR_SESSION_CONTROLS_FILE'] = '/run/xr-session/controls.json'
     env['XR_INPUT_STATUS_FILE'] = '/run/user/' + str(UID) + '/xr-input-status.json'
     env['XR_SCENE_CONTROLS_STATUS_FILE'] = '/run/user/' + str(UID) + '/xr-scene-controls.json'

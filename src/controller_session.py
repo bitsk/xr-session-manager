@@ -21,7 +21,7 @@ NORDIC_RESET = Path('/sys/bus/spi/devices/spi3.0/reset_asserted')
 def trusted_file(path):
     selected = Path(path)
     launcher = Path(__file__).resolve().parent / 'run-sdk-worker.sh'
-    if selected in (launcher, Path('/usr/bin/xr-controller-radio'), Path('/usr/bin/xr-nordic-stream')):
+    if selected in (launcher, Path('/usr/bin/xr-controller-radio'), Path('/usr/bin/xr-controller-uart'), Path('/usr/bin/xr-nordic-stream')):
         info = selected.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
             raise ValueError('Untrusted installed SDK launcher')
@@ -112,12 +112,12 @@ def read_plan(path, session_seconds=None):
     data = path.read_bytes()
     plan = json.loads(data)
     required = {'format', 'producer_argv', 'input_socket', 'camera_env'}
-    if not required <= set(plan) or set(plan) - required - {'radio_argv'}:
+    if not required <= set(plan) or set(plan) - required - {'radio_argv', 'transport'}:
         raise ValueError('Unexpected controller plan fields')
-    if plan['format'] != 'a081-controller-session-plan-v1':
+    if plan['format'] not in ('a081-controller-session-plan-v1', 'xr-controller-session-plan-v1'):
         raise ValueError('Unexpected controller plan version')
     input_socket = plan['input_socket']
-    if not re.fullmatch(r'/run/a081-controller-input-[a-zA-Z0-9_-]+/input.sock', input_socket):
+    if not re.fullmatch(r'/run/(?:a081|xr-vr700)-controller-input-[a-zA-Z0-9_-]+/input.sock', input_socket):
         raise ValueError('Input socket must be a private per-trial /run endpoint')
     env = plan['camera_env']
     startup_ae_environment = {'A081_QVR_STARTUP_AE', 'A081_STOCK_ISO100_REAL_GAIN'}
@@ -151,6 +151,15 @@ def read_plan(path, session_seconds=None):
                 raise ValueError('Continuous controller session requires continuous workers')
             if lifetime and lifetime < session_seconds + 145:
                 raise ValueError('Controller worker lifetime must cover session seconds + 145')
+    transport = plan.get('transport', {'type': 'nordic-spi'})
+    if transport.get('type') == 'uart':
+        radio = plan.get('radio_argv', [])
+        if not radio or Path(radio[0]).name != 'xr-controller-uart':
+            raise ValueError('UART plan requires its dedicated transport helper')
+        for flag, field in (('--device', 'device'), ('--baud', 'baud')):
+            if (radio.count(flag) != 1 or radio.index(flag) + 1 >= len(radio) or
+                    radio[radio.index(flag) + 1] != str(transport.get(field))):
+                raise ValueError('UART argv disagrees with explicit transport: ' + field)
     return plan
 
 
@@ -160,6 +169,9 @@ class ControllerSession:
         self.processes, self.logs = {}, []
         self.plan = None
         self.input_directory = None
+        self.transport = data.get('controller_transport', {'type': 'nordic-spi'})
+        self.reset_path = (Path(data.get('controller_reset') or NORDIC_RESET)
+                           if self.transport['type'] == 'nordic-spi' else None)
         self.result = {'started': False, 'physical_position_accepted': False}
 
     def spawn(self, name, argv, pass_fds=()):
@@ -193,12 +205,20 @@ class ControllerSession:
         self.plan = read_plan(self.data['controller_plan'])
         if self.plan != self.data['controller_plan_data']:
             raise ValueError('Controller plan changed after session creation')
+        if self.plan.get('transport', {'type': 'nordic-spi'}) != self.transport:
+            raise ValueError('Controller plan transport disagrees with the session profile')
         self.result['sdk_mountpoints'] = prepare_sdk_mountpoints(self.plan)
         # The camera owner releases reset only after camera-active/HWGP1 are
         # high. Radio may open its transport now and wait for the real DRDY.
-        if NORDIC_RESET.read_text().strip() != '1':
-            raise RuntimeError('Nordic reset must be held before controller startup')
-        self.result['nordic_reset_held_before_start'] = True
+        if self.reset_path is not None:
+            if self.reset_path.read_text().strip() != '1':
+                raise RuntimeError('Nordic reset must be held before controller startup')
+            self.result['nordic_reset_held_before_start'] = True
+        else:
+            info = Path(self.transport['device']).stat()
+            if not stat.S_ISCHR(info.st_mode):
+                raise RuntimeError('UART controller transport must be a character device')
+            self.result['controller_transport'] = self.transport
         directory = Path(self.data['controller_pose_socket']).parent
         input_directory = Path(self.plan['input_socket']).parent
         input_directory.mkdir(mode=0o700)
@@ -253,9 +273,9 @@ class ControllerSession:
     def stop(self):
         # The caller first stops the shared camera/QVR producer. Only then
         # stop Nordic, close SDK input, and drain its packet output to EOF.
-        if self.plan:
+        if self.plan and self.reset_path is not None:
             try:
-                held = NORDIC_RESET.read_text().strip() == '1'
+                held = self.reset_path.read_text().strip() == '1'
                 self.result['nordic_reset_held_after_camera_stop'] = held
                 if not held:
                     self.result.setdefault('cleanup_errors', []).append('nordic_reset_not_held_after_camera_stop')

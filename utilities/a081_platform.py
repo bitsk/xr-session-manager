@@ -7,6 +7,7 @@ import platform
 import pwd
 import re
 import stat
+import sys
 
 
 ROOTS = {
@@ -16,32 +17,25 @@ ROOTS = {
 
 
 def identity():
-    if os.geteuid() != 0 or platform.machine() != 'aarch64':
-        raise RuntimeError('Run as root on the native A081 installation')
-    if b'A081' not in Path('/proc/device-tree/model').read_bytes():
-        raise RuntimeError('Expected the A081 device tree')
-    marker = Path('/etc/a081-rootfs-id').read_text().strip()
-    if marker not in ROOTS:
-        raise RuntimeError('Unsupported independent A081 rootfs')
-    selected = dict(ROOTS[marker], uid=1000, gid=1000, rootfs_id=marker,
-                    utilities='/opt/mix-steamvr/bin')
     profile_path = os.environ.get('QIYU_VR_SESSION_PROFILE')
     if profile_path:
-        path = Path(profile_path)
-        if not path.is_absolute():
-            raise RuntimeError('Session profile path must be absolute')
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
-            raise RuntimeError('Session profile must be a root-owned immutable regular file')
-        profile = json.loads(path.read_text())
-        if (profile.get('format') != 'qiyu-vr-session-profile-v1' or
-                profile.get('rootfs_id') != marker or
-                profile.get('uid') != 1000 or profile.get('gid') != 1000):
-            raise RuntimeError('Session profile does not match this root or graphics identity')
-        for key in ('user', 'desktop_unit', 'utilities'):
-            if not isinstance(profile.get(key), str):
-                raise RuntimeError('Missing platform field: ' + key)
-            selected[key] = profile[key]
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from profile import load
+        from device_profile import require_device
+        profile = load(profile_path)
+        require_device(profile)
+        selected = {key: profile[key] for key in
+                    ('user', 'desktop_unit', 'utilities', 'uid', 'gid', 'rootfs_id')}
+    else:
+        if os.geteuid() != 0 or platform.machine() != 'aarch64':
+            raise RuntimeError('Run as root on the native installation')
+        if b'A081' not in Path('/proc/device-tree/model').read_bytes():
+            raise RuntimeError('Non-MIX hardware requires an explicit session profile')
+        marker = Path('/etc/a081-rootfs-id').read_text().strip()
+        if marker not in ROOTS:
+            raise RuntimeError('Unsupported legacy rootfs')
+        selected = dict(ROOTS[marker], uid=1000, gid=1000, rootfs_id=marker,
+                        utilities='/opt/mix-steamvr/bin')
     if not re.fullmatch('[a-z_][a-z0-9_-]*', selected['user']):
         raise RuntimeError('Invalid graphics user')
     user = pwd.getpwnam(selected['user'])

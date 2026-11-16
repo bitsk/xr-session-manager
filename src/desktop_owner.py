@@ -9,6 +9,7 @@ import signal
 import subprocess
 import time
 from common import PROFILE, DESKTOP, USER, UID, SESSION_HOME, ROOTFS
+from device_profile import require_device
 
 UNIT = DESKTOP
 ARGV = PROFILE.get('desktop_owner', {}).get('argv', [
@@ -200,7 +201,5 @@ def restore_desktop():
 
 
 if __name__ == '__main__':
-    assert os.geteuid() == 0 and os.uname().machine == 'aarch64'
-    assert Path('/etc/a081-rootfs-id').read_text().strip() == ROOTFS
-    assert b'A081' in Path('/proc/device-tree/model').read_bytes()
+    require_device(PROFILE)
     stop_desktop()

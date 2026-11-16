@@ -11,22 +11,21 @@ import socket
 import stat
 import struct
 import time
-from common import USER, UID, GID, ROOTFS
+from common import USER, UID, GID, ROOTFS, PROFILE
+from device_profile import require_device
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--source', required=True, type=Path)
 p.add_argument('--output', required=True, type=Path)
 p.add_argument('--seconds', type=int, default=110)
 a = p.parse_args()
-assert os.geteuid() == 0 and os.uname().machine == 'aarch64'
-assert Path('/etc/a081-rootfs-id').read_text().strip() == ROOTFS
-assert b'A081' in Path('/proc/device-tree/model').read_bytes()
+require_device(PROFILE)
 assert 0 <= a.seconds <= 450
 account = pwd.getpwnam(USER)
 assert (account.pw_uid, account.pw_gid) == (UID, GID)
 assert a.source.is_absolute() and a.output.is_absolute()
 assert len(str(a.source)) < 108 and len(str(a.output)) < 108
-assert a.output.parent.parent == Path('/run') and a.output.parent.name.startswith('a081-qvr-pose-')
+assert a.output.parent.parent == Path('/run') and a.output.parent.name.startswith(('a081-qvr-pose-', 'xr-vr700-qvr-pose-'))
 directory = a.output.parent
 directory.mkdir(mode=0o750)
 os.chown(directory, 0, account.pw_gid)

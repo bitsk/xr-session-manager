@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import stat
 import tempfile
+from device_profile import validate_device
 from profile import load, validate_sdsp_listener
 
 
@@ -44,6 +45,7 @@ def main():
     # Legacy profiles need an explicit deployment choice. Never infer service
     # ownership from an example or silently generate an unusable new profile.
     validate_sdsp_listener(profile)
+    validate_device(profile)
     if args.update_profile:
         if args.output or args.capsule:
             parser.error('--update-profile does not create a new profile or capsule')
@@ -104,6 +106,9 @@ def main():
         'controller-dsp/libcdsprpc_system.so': library / 'controller/libcdsprpc_system.so',
         'controller-dsp/liba081-snpe-runtime.so': library / 'controller/liba081-snpe-runtime.so',
     }
+    if profile.get('controller_transport', {}).get('type') == 'uart':
+        required.pop('controller-radio')
+        required['controller-uart'] = Path('/usr/bin/xr-controller-uart')
     forbidden = {'.py', '.pyc', '.sh', '.c', '.cc', '.cpp', '.h', '.hpp', '.patch'}
 
     def excluded(relative):
@@ -183,7 +188,9 @@ def main():
                 del argv[index:index + 2]
             imported[destination.name] = dict(installed=str(worker))
         if plan.get('radio_argv'):
-            plan['radio_argv'][0] = '/usr/bin/xr-controller-radio'
+            plan['radio_argv'][0] = ('/usr/bin/xr-controller-uart'
+                                     if profile.get('controller_transport', {}).get('type') == 'uart'
+                                     else '/usr/bin/xr-controller-radio')
             plan.pop('radio_executable_sha256', None)
         destination = output.with_suffix('.controller.json')
         destination.parent.mkdir(parents=True, exist_ok=True)

@@ -17,6 +17,7 @@ import re
 import shutil
 from vendor_logs import drain as drain_vendor_logs
 import pwd
+from device_profile import require_device
 from controller_session import read_plan
 from desktop_owner import stop_desktop, restore_desktop
 from sensor_consumers import pause as pause_sensor_consumers, restore as restore_sensor_consumers
@@ -268,11 +269,13 @@ def start(seconds, gain, driver_directory=None, controller_plan=None, controller
         raise RuntimeError('Expected exactly one connected panel KMS card')
     trial = 'vr-shell-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:6]
     plan = read_plan(controller_plan, seconds) if controller_plan else None
-    if controller_pose_socket and not re.fullmatch(r'/run/a081-controller-pose-[A-Za-z0-9_-]+/tracking.sock', controller_pose_socket):
+    if plan and plan.get('transport', {'type': 'nordic-spi'}) != PROFILE.get('controller_transport', {'type': 'nordic-spi'}):
+        raise ValueError('Controller plan transport disagrees with the device profile')
+    if controller_pose_socket and not re.fullmatch(r'/run/(?:a081|xr-vr700)-controller-pose-[A-Za-z0-9_-]+/tracking.sock', controller_pose_socket):
         raise ValueError('Unexpected controller pose socket')
     if controller_pose_socket and not controller_plan:
         raise ValueError('Controller socket requires the owned SDK lifecycle plan')
-    if head_public_socket and not re.fullmatch(r'/run/a081-qvr-pose-[A-Za-z0-9_-]+/tracking.sock', head_public_socket):
+    if head_public_socket and not re.fullmatch(r'/run/(?:a081|xr-vr700)-qvr-pose-[A-Za-z0-9_-]+/tracking.sock', head_public_socket):
         raise ValueError('Unexpected HMD public socket')
     driver = selected_driver(driver_directory)
     directory = SESSION_HOME / '.local/state/mix-vr-shell-controller' / trial
@@ -284,18 +287,22 @@ def start(seconds, gain, driver_directory=None, controller_plan=None, controller
             'scene_mode': SCENE['mode'],
             'profile': ({'path': PROFILE['_path'], 'id': PROFILE['id']} if PROFILE else None),
             'sdsp_listener': PROFILE['sdsp_listener'],
+            'controller_transport': PROFILE.get('controller_transport', {'type': 'nordic-spi'}),
+            'controller_reset': (PROFILE.get('device', {}).get('camera_rig', {}).get('nordic_device', '/sys/bus/spi/devices/spi3.0') + '/reset_asserted'
+                                 if PROFILE.get('controller_transport', {}).get('type', 'nordic-spi') == 'nordic-spi' else None),
             'cleanup_complete': False, 'tracking_start_requested': False}
+    endpoint_prefix = 'xr-vr700' if PROFILE.get('device', {}).get('id') == 'vr700' else 'a081'
     raw = PREFIX / 'tracking/runs' / trial
     raw.mkdir(mode=0o700, parents=True)
     done = CURRENT.parent / (trial + '-producer-done')
     data.update(raw=str(raw), raw_socket=str(raw / 'tracking.sock'),
-                public_socket='/run/a081-qvr-pose-' + uuid.uuid4().hex[:8] + '/tracking.sock',
+                public_socket='/run/' + endpoint_prefix + '-qvr-pose-' + uuid.uuid4().hex[:8] + '/tracking.sock',
                 producer_done=str(done), tracking_result=str(raw / 'tracking-result.json'))
     if head_public_socket:
         data['public_socket'] = head_public_socket
     if controller_plan:
         data.update(controller_plan=str(controller_plan), controller_plan_data=plan,
-                    controller_pose_socket=controller_pose_socket or '/run/a081-controller-pose-' + uuid.uuid4().hex[:8] + '/tracking.sock')
+                    controller_pose_socket=controller_pose_socket or '/run/' + endpoint_prefix + '-controller-pose-' + uuid.uuid4().hex[:8] + '/tracking.sock')
     for name in ('public_socket', 'controller_pose_socket'):
         if name in data and Path(data[name]).parent.exists():
             raise ValueError('Choose a new private socket directory: ' + data[name])
@@ -309,7 +316,7 @@ def start(seconds, gain, driver_directory=None, controller_plan=None, controller
     data['diagnostic_recording'] = diagnostic_recording()
     runtime_logs = Path('/run/xr-runtime-logs') / trial
     data['runtime_log_directory'] = str(runtime_logs)
-    settings = json.loads(Path('/opt/mix-steamvr/settings.json').read_text())
+    settings = json.loads(Path(PROFILE.get('steamvr_settings', '/opt/mix-steamvr/settings.json')).read_text())
     settings['steamvr'].update(startMonitorFromAppLaunch=False, startCompositorFromAppLaunch=True,
                                startDashboardFromAppLaunch=SCENE['mode'] == 'steam',
                                startOverlayAppsFromDashboard=SCENE['mode'] == 'steam')
@@ -470,10 +477,7 @@ def main():
     args = parser.parse_args()
     if args.seconds != 0 and not 60 <= args.seconds <= 300:
         parser.error('--seconds must be 0 or 60..300')
-    assert os.geteuid() == 0 and os.uname().machine == 'aarch64'
-    assert os.uname().release in ('7.3.0-qiyu-mix-steamos', '7.3.0-qiyu-mix-steamos-qcft-pair', '7.3.0-qiyu-mix-steamos-venus', '7.3.0-qiyu-mix-steamos-preempt', '7.3.0-qiyu-mix-steamos-perf', '7.3.0-qiyu-mix-xr2-cameras+', '7.3.0-qiyu-mix-xr2-optics+', '7.3.0-qiyu-mix-usb-pd5v', '7.3.0-qiyu-mix-scheduling')
-    assert Path('/etc/a081-rootfs-id').read_text().strip() == ROOTFS
-    assert b'A081' in Path('/proc/device-tree/model').read_bytes()
+    require_device(PROFILE)
     account = pwd.getpwnam(USER)
     if (account.pw_uid, account.pw_gid, account.pw_dir) != (UID, GID, str(SESSION_HOME)):
         raise RuntimeError('Configured graphics account does not match the installed user')

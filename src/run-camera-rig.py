@@ -24,6 +24,7 @@ import traceback
 from stock_ov7251_ae import StockOv7251Ae, stereo_luma
 from passthrough_graph import PassthroughGraph
 from common import PREFIX, ROOTFS, PROFILE, PROGRAMS
+from device_profile import camera_rig, require_device
 
 import gpiod
 from gpiod.line import Direction, Value
@@ -77,9 +78,16 @@ signal.signal(signal.SIGINT, request_stop)
 # Controller acquisition is deliberately unavailable until head 6DoF acceptance.
 args.controller_helper = args.controller_runner = None
 base, executable = args.base.resolve(), args.capture.resolve()
-assert os.geteuid() == 0 and platform.machine() == 'aarch64'
-assert Path('/etc/a081-rootfs-id').read_text().strip() == ROOTFS
-assert b'A081' in Path('/proc/device-tree/model').read_bytes()
+require_device(PROFILE)
+rig = camera_rig(PROFILE)
+external_fsin = rig['synchronization'] == 'external-fsin'
+active_gpio, fsin_gpio = rig.get('active_gpio'), rig.get('fsin_gpio')
+sensor_sync_mode = 2 if external_fsin else 0
+if not external_fsin and (startup_ae or three_phase):
+    parser.error('Free-running capture does not use the external-FSIN AE/three-phase protocol')
+transport = PROFILE.get('controller_transport', {'type': 'nordic-spi'})
+if passthrough_mode == '1' and not rig['rgb_passthrough']:
+    parser.error('The selected board profile has no RGB passthrough path')
 assert Path('/sys/module/qcom_camss/parameters/frame_headers').read_text().strip() == ('Y' if args.timing else 'N')
 assert base == (PREFIX / 'tracking').resolve(strict=True)
 assert executable.is_file() and os.access(executable, os.X_OK)
@@ -125,13 +133,13 @@ def camss_devices():
     if len(found) != 1:
         raise RuntimeError('Expected one CAMSS media device: ' + repr([str(n) for n, _ in found]))
     node, graph = found[0]
-    if not re.search(r'^bus info\s+platform:ac6a000\.camss\s*$', graph, re.M):
-        raise RuntimeError('Unexpected A081 CAMSS platform')
+    if not re.search(r'^bus info\s+platform:' + re.escape(rig['camss']) + r'\s*$', graph, re.M):
+        raise RuntimeError('Unexpected selected CAMSS platform')
     device = node.stat()
     if not stat.S_ISCHR(device.st_mode):
         raise RuntimeError('CAMSS media node is not a character device')
     platform_path = Path(f'/sys/dev/char/{os.major(device.st_rdev)}:{os.minor(device.st_rdev)}').resolve(strict=True).parent
-    if platform_path.name != 'ac6a000.camss':
+    if platform_path.name != rig['camss']:
         raise RuntimeError('CAMSS media sysfs identity disagrees with its graph')
     nodes = set(re.findall(r'^\s*device node name (/dev/(?:video[0-9]+|v4l-subdev[0-9]+))\s*$', graph, re.M))
     if not nodes:
@@ -180,9 +188,7 @@ out = Path(tempfile.mkdtemp(prefix='camera-rig-', dir=base / 'runs'))
 # Evidence: camera-debian-r1/stock/sensor-settings-decoded.json,
 # each OV7251 module's resolutionData register_tables[21]. Slot/PHY identities
 # retain the existing electrical mapping; this is not a new lens observation.
-slots = [dict(id=i, phy=phy, csid=i, vfe=i,
-              horizontal_flip=0 if i == 2 else 1, vertical_flip=0 if i == 2 else 1)
-         for i, phy in enumerate((5, 4, 2, 3))]
+slots = [dict(slot) for slot in rig['slots']]
 saved_control_names = ('exposure', 'gain', 'frame_synchronization', 'vertical_blanking',
                        'horizontal_flip', 'vertical_flip')
 result = dict(kernel=platform.release(), slots=slots, events=[],
@@ -190,6 +196,7 @@ result = dict(kernel=platform.release(), slots=slots, events=[],
               qvr_submissions=0, nordic_power_reset_untouched=True,
               nordic_power_untouched=True)
 result['qcft_requested'] = args.timing
+result['synchronization'] = rig['synchronization']
 result['camera_ownership'] = dict(media_device=media_device,
     device_nodes={f'{os.major(dev)}:{os.minor(dev)}': names for dev, names in camera_devices.items()},
     owners_before=camera_owners_before)
@@ -198,7 +205,7 @@ if diagnostic_logs: (out / 'graph-preflight.txt').write_text(initial_graph)
 result['original_visual_requested'] = visual
 result['gate_seconds'] = args.gate_seconds
 result['continuous_until_stop'] = args.gate_seconds == 0
-result['sensor_orientation_profile'] = 'stock_ov7251_cam013_hv1_cam2_hv0'
+result['sensor_orientation_profile'] = PROFILE.get('device', {}).get('id', 'a081') + '-explicit-ov7251'
 result['sensor_fixed_control_profile'] = dict(name=f'ov7251-e250-g{args.gain}-fixed-comparison',
     exposure_lines=250, gain_v4l2=args.gain, nominal_linear_gain=args.gain / 16.0, gain_denominator=16,
     comparison_baseline_gain_v4l2=64, exposure_and_qcft_timing_unchanged=not bool(controller_exposure_profile),
@@ -214,7 +221,7 @@ result['controller_exposure_candidate'] = dict(
 handles, watchers, saved_controls, saved_intervals = [], {}, {}, {}
 request = capture = controller = None
 passthrough_graph = None
-nordic = Path('/sys/bus/spi/devices/spi3.0')
+nordic = Path(rig['nordic_device']) if transport['type'] == 'nordic-spi' else None
 nordic_reset_owned = False
 stop_read, stop_write = os.pipe()
 debug = Path('/sys/module/qcom_camss/parameters/timestamp_debug')
@@ -242,7 +249,10 @@ def event(kind, **fields):
 
 def start_nordic(purpose, temporary_gate=False):
     global nordic_reset_owned
-    assert (nordic / 'driver').resolve(strict=True) == Path('/sys/bus/spi/drivers/a081-nordic')
+    if nordic is None:
+        event('uart_controller_owned_by_worker', purpose=purpose)
+        return
+    assert (nordic / 'driver').resolve(strict=True) == Path(rig['nordic_driver'])
     reset = nordic / 'reset_asserted'
     assert reset.read_text().strip() == '1', 'Nordic must start held in reset'
     irq_before = int((nordic / 'irq_count').read_text())
@@ -250,10 +260,10 @@ def start_nordic(purpose, temporary_gate=False):
     # OEM STREAMON precedes HWGP1 and reset release. Startup AE retains its
     # separate early clock supply; the final capture releases after STREAMON.
     if temporary_gate:
-        request.set_value(144, Value.ACTIVE)
-    assert request.get_value(144) == Value.ACTIVE
-    event('nordic_reset_release_before', gpio15=request.get_value(15).value,
-          gpio144=request.get_value(144).value, irq_count=irq_before, purpose=purpose)
+        request.set_value(fsin_gpio, Value.ACTIVE)
+    assert request.get_value(fsin_gpio) == Value.ACTIVE
+    event('nordic_reset_release_before', gpio15=request.get_value(active_gpio).value,
+          gpio144=request.get_value(fsin_gpio).value, irq_count=irq_before, purpose=purpose)
     try:
         result['nordic_power_reset_untouched'] = False
         reset.write_text('0\n')
@@ -273,7 +283,7 @@ def start_nordic(purpose, temporary_gate=False):
             time.sleep(.002)
     finally:
         if temporary_gate:
-            request.set_value(144, Value.INACTIVE)
+            request.set_value(fsin_gpio, Value.INACTIVE)
             event('gate_low_after_nordic_startup', purpose=purpose)
 
 
@@ -380,7 +390,7 @@ def preconverge_tracking():
                 if time.monotonic() > deadline:
                     raise TimeoutError('Startup AE first-frame barrier incomplete')
                 time.sleep(.002)
-            request.set_value(144, Value.ACTIVE)
+            request.set_value(fsin_gpio, Value.ACTIVE)
             marker.write_text(str(time.clock_gettime_ns(time.CLOCK_BOOTTIME)))
             images = [image_dir / f'camera-slot{i}-first.y8' for i in range(2)]
             while not all(p.exists() and p.stat().st_size == 640 * 480 for p in images):
@@ -421,7 +431,7 @@ def preconverge_tracking():
                     proc.kill()
                     proc.wait(timeout=2)
 
-            phase_cleanup('gate_low', lambda: request.set_value(144, Value.INACTIVE))
+            phase_cleanup('gate_low', lambda: request.set_value(fsin_gpio, Value.INACTIVE))
             if phase_capture is not None:
                 phase_cleanup('capture_stop', phase_stop_capture)
             for index, proc in enumerate(phase_watchers):
@@ -457,9 +467,10 @@ def preconverge_tracking():
 
 
 try:
-    with gpiod.Chip('/dev/gpiochip3') as chip:
-        assert chip.get_info().label == 'f100000.pinctrl'
-        assert not chip.get_line_info(15).used and not chip.get_line_info(144).used
+    if external_fsin:
+        with gpiod.Chip(rig['gpio_chip']) as chip:
+            assert chip.get_info().label == rig['gpio_label']
+            assert not chip.get_line_info(active_gpio).used and not chip.get_line_info(fsin_gpio).used
     graph = record('graph-before.txt', ['media-ctl', '-p'])
     sensors = sensors_by_phy(graph)
     for slot in slots:
@@ -474,31 +485,34 @@ try:
             result['passthrough_error'] = repr(error)
             event('passthrough_unavailable', detail=repr(error))
 
-    request = gpiod.request_lines('/dev/gpiochip3', consumer='a081-xr-camera-rig', config={
-        144: gpiod.LineSettings(direction=Direction.OUTPUT, output_value=Value.INACTIVE),
-        15: gpiod.LineSettings(direction=Direction.OUTPUT, output_value=Value.ACTIVE)})
-    event('gate_low_before_setup')
+    if external_fsin:
+        request = gpiod.request_lines(rig['gpio_chip'], consumer='xr-camera-rig', config={
+            fsin_gpio: gpiod.LineSettings(direction=Direction.OUTPUT, output_value=Value.INACTIVE),
+            active_gpio: gpiod.LineSettings(direction=Direction.OUTPUT, output_value=Value.ACTIVE)})
+        event('gate_low_before_setup')
+    else:
+        event('free_running_no_gpio_control')
     if startup_ae:
         start_nordic('startup_ae', temporary_gate=True)
     run(['media-ctl', '-r'])
     for slot in slots:
-        i, phy = slot['id'], slot['phy']
+        i, phy, csid, vfe = slot['id'], slot['phy'], slot['csid'], slot['vfe']
         entity, sd = slot['sensor_entity'], slot['sensor_subdev']
-        slot.update(video=run(['media-ctl', '-e', f'msm_vfe{i}_video0']).strip(),
-                    csid_subdev=run(['media-ctl', '-e', f'msm_csid{i}']).strip())
+        slot.update(video=run(['media-ctl', '-e', f'msm_vfe{vfe}_video0']).strip(),
+                    csid_subdev=run(['media-ctl', '-e', f'msm_csid{csid}']).strip())
         if args.timing:
-            slot['timing'] = run(['media-ctl', '-e', f'msm_vfe{i}_video0_timing']).strip()
+            slot['timing'] = run(['media-ctl', '-e', f'msm_vfe{vfe}_video0_timing']).strip()
         text = record(f'slot{i}-controls-before.txt', ['v4l2-ctl', '-d', sd, '-C',
                       ','.join(saved_control_names)])
         saved_controls[i] = dict((a, int(b)) for a, b in re.findall(r'^(\w+): (\d+)', text, re.M))
         assert set(saved_controls[i]) == set(saved_control_names)
         saved_intervals[i] = interval(sd)
-        run(['media-ctl', '-l', f'"msm_csiphy{phy}":1 -> "msm_csid{i}":0 [1], '
-                              f'"msm_csid{i}":1 -> "msm_vfe{i}_rdi0":0 [1]'])
+        run(['media-ctl', '-l', f'"msm_csiphy{phy}":1 -> "msm_csid{csid}":0 [1], '
+                              f'"msm_csid{csid}":1 -> "msm_vfe{vfe}_rdi0":0 [1]'])
         formats = ', '.join(f'"{name}":{pad} [fmt:Y10_1X10/640x480 field:none]'
                             for name, pad in [(entity, 0), (f'msm_csiphy{phy}', 0),
-                                              (f'msm_csid{i}', 0), (f'msm_csid{i}', 1),
-                                              (f'msm_vfe{i}_rdi0', 0)])
+                                              (f'msm_csid{csid}', 0), (f'msm_csid{csid}', 1),
+                                              (f'msm_vfe{vfe}_rdi0', 0)])
         run(['media-ctl', '-V', formats])
         run(['v4l2-ctl', '-d', slot['video'], '--set-fmt-video=width=640,height=480,pixelformat=Y10P'])
         mode_fps = 75 if three_phase else 90
@@ -516,7 +530,7 @@ try:
 
         exposure_lines = controller_exposure_lines if i >= 2 else 250
         gain = controller_gain if i >= 2 else args.gain
-        run(['v4l2-ctl', '-d', sd, '-c', f'frame_synchronization=2,exposure={exposure_lines},gain={gain},'
+        run(['v4l2-ctl', '-d', sd, '-c', f'frame_synchronization={sensor_sync_mode},exposure={exposure_lines},gain={gain},'
              f"horizontal_flip={slot['horizontal_flip']},vertical_flip={slot['vertical_flip']}"])
         # The driver applies cached standard controls after the mode register
         # table and before sensor STREAMON. Verify the requested values here;
@@ -531,7 +545,7 @@ try:
             values = record(f'slot{i}-fixed-timing-controls.txt', ['v4l2-ctl', '-d', sd, '-C',
                             'exposure,gain,frame_synchronization,horizontal_blanking,pixel_rate'])
             values = dict((a, int(b)) for a, b in re.findall(r'^(\w+): (\d+)', values, re.M))
-            assert values == dict(exposure=exposure_lines, gain=gain, frame_synchronization=2,
+            assert values == dict(exposure=exposure_lines, gain=gain, frame_synchronization=sensor_sync_mode,
                                   horizontal_blanking=288, pixel_rate=48000000), values
             slot['fixed_nominal_exposure_ns'] = values['exposure'] * (640 + values['horizontal_blanking']) * 10**9 // values['pixel_rate']
             slot['fixed_gain_v4l2'] = values['gain']
@@ -544,9 +558,10 @@ try:
         preconverge_tracking()
         # Every AE capture and watcher has exited. Hold reset through the
         # final sensor setup/STREAMON, before any exposure epoch is armed.
-        (nordic / 'reset_asserted').write_text('1\n')
-        assert (nordic / 'reset_asserted').read_text().strip() == '1'
-        event('nordic_reset_asserted_after_startup_ae')
+        if nordic is not None:
+            (nordic / 'reset_asserted').write_text('1\n')
+            assert (nordic / 'reset_asserted').read_text().strip() == '1'
+            event('nordic_reset_asserted_after_startup_ae')
     if three_phase:
         # Hold the actual AE result for phase2. Establish a real, equal-period
         # short-exposure stream before selecting the common QCFT SOF anchor.
@@ -637,8 +652,9 @@ try:
     startup_budget = 45 if visual else 3
     startup_begin = time.monotonic()
     limit, seen = startup_begin + startup_budget, 0
+    first_frame_mask = 0xe if external_fsin else 0xf
     event('first_frame_wait_begin', budget_seconds=startup_budget, visual=visual)
-    while seen & 0xe != 0xe:
+    while seen & first_frame_mask != first_frame_mask:
         if stop_requested:
             raise StopRequested()
         assert capture.poll() is None, ('capture exited', capture.returncode)
@@ -653,22 +669,27 @@ try:
             event('first_frame_wait_timeout', seen_mask=seen, budget_seconds=startup_budget,
                   startup_elapsed_seconds=time.monotonic() - startup_begin)
             raise TimeoutError('Real first-frame barrier incomplete: ' + hex(seen))
-        if seen & 0xe != 0xe:
+        if seen & first_frame_mask != first_frame_mask:
             time.sleep(.002)
     if stop_requested:
         raise StopRequested()
     event('first_frame_wait_complete', budget_seconds=startup_budget,
           startup_elapsed_seconds=time.monotonic() - startup_begin)
-    event('gate_raise_call_before', seen_mask=seen)
-    request.set_value(144, Value.ACTIVE)
-    event('gate_raise_call_after')
+    if external_fsin:
+        event('gate_raise_call_before', seen_mask=seen)
+        request.set_value(fsin_gpio, Value.ACTIVE)
+        event('gate_raise_call_after')
+    else:
+        event('free_running_acceptance_begin', seen_mask=seen)
     gate_after_ns = result['events'][-1]['boottime_ns']
-    start_nordic('final_capture')
+    if nordic is not None:
+        start_nordic('final_capture')
     if visual:
-        # Atomic pipe record: this is a measured GPIO-call boundary used only
-        # for startup rejection, never a substitute for each image's QCFT SOF.
+        # Startup acceptance boundary: an actual GPIO call in FSIN mode,
+        # or a host timestamp in free-running mode. Never a substitute for SOF.
         assert os.write(stop_write, b'G' + struct.pack('=Q', gate_after_ns)) == 9
-    result['gate_barrier_passed'] = True
+    result['gate_barrier_passed'] = external_fsin
+    result['capture_acceptance_started'] = True
     end = time.monotonic() + args.gate_seconds
     while not stop_requested and (args.gate_seconds == 0 or time.monotonic() < end):
         assert capture.poll() is None, ('capture ended with gate high', capture.returncode)
@@ -691,7 +712,7 @@ finally:
             return None
 
     def lower_gate():
-        request.set_value(144, Value.INACTIVE)
+        request.set_value(fsin_gpio, Value.INACTIVE)
         event('gate_low_before_stop_request')
 
     def stop_capture():
@@ -760,24 +781,24 @@ finally:
             cleanup_step('slot_restore_' + str(slot['id']), lambda slot=slot: restore_slot(slot))
 
     if request:
-        cleanup_step('camera_active_low', lambda: request.set_value(15, Value.INACTIVE))
+        cleanup_step('camera_active_low', lambda: request.set_value(active_gpio, Value.INACTIVE))
         cleanup_step('release_output_gpio', request.release)
         def restore_gpio_inputs():
             # SteamOS libgpiod 2.0.1 returned EINVAL when reconfiguring this
             # existing two-line OUTPUT request to INPUT. Release the already
             # low lines and request the same unowned lines as INPUT instead.
-            with gpiod.Chip('/dev/gpiochip3') as chip:
-                assert chip.get_info().label == 'f100000.pinctrl'
-                assert all(not chip.get_line_info(line).used for line in (15, 144))
-            with gpiod.request_lines('/dev/gpiochip3', consumer='a081-xr-camera-idle',
-                    config={(15, 144): gpiod.LineSettings(direction=Direction.INPUT)}):
-                with gpiod.Chip('/dev/gpiochip3') as chip:
-                    assert all(chip.get_line_info(line).direction == Direction.INPUT for line in (15, 144))
-            with gpiod.Chip('/dev/gpiochip3') as chip:
+            with gpiod.Chip(rig['gpio_chip']) as chip:
+                assert chip.get_info().label == rig['gpio_label']
+                assert all(not chip.get_line_info(line).used for line in (active_gpio, fsin_gpio))
+            with gpiod.request_lines(rig['gpio_chip'], consumer='xr-camera-idle',
+                    config={(active_gpio, fsin_gpio): gpiod.LineSettings(direction=Direction.INPUT)}):
+                with gpiod.Chip(rig['gpio_chip']) as chip:
+                    assert all(chip.get_line_info(line).direction == Direction.INPUT for line in (active_gpio, fsin_gpio))
+            with gpiod.Chip(rig['gpio_chip']) as chip:
                 result['gpio_idle'] = {str(line): {'used': chip.get_line_info(line).used,
-                    'direction': str(chip.get_line_info(line).direction)} for line in (15, 144)}
+                    'direction': str(chip.get_line_info(line).direction)} for line in (active_gpio, fsin_gpio)}
                 assert all(not chip.get_line_info(line).used and chip.get_line_info(line).direction == Direction.INPUT
-                           for line in (15, 144))
+                           for line in (active_gpio, fsin_gpio))
         cleanup_step('gpio_input_restore', restore_gpio_inputs)
     if passthrough_graph:
         cleanup_step('passthrough_controls_restore', passthrough_graph.restore)

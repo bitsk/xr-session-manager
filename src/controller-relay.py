@@ -17,7 +17,8 @@ import stat
 import struct
 import sys
 import time
-from common import USER, UID, GID, ROOTFS
+from common import USER, UID, GID, ROOTFS, PROFILE
+from device_profile import require_device
 
 WIRE = struct.Struct('<4I4Q2IfI7fI')
 assert WIRE.size == 96
@@ -32,11 +33,9 @@ def main():
     directory = args.directory
     if os.geteuid() != 0 or not 0 <= args.seconds <= 3600:
         parser.error('Run as root; duration 0 (continuous) through 3600')
-    if (Path('/etc/a081-rootfs-id').read_text().strip() != ROOTFS or
-        Path('/proc/device-tree/model').read_bytes().rstrip(b'\0') != b'iQIYI Qiyu MIX (A081)'):
-        parser.error('Expected the selected A081 rootfs')
-    if directory.parent != Path('/run') or not re.fullmatch(r'a081-controller-pose-[A-Za-z0-9_-]+', directory.name):
-        parser.error('Select a new /run/a081-controller-pose-TOKEN directory')
+    require_device(PROFILE)
+    if directory.parent != Path('/run') or not re.fullmatch(r'(?:a081|xr-vr700)-controller-pose-[A-Za-z0-9_-]+', directory.name):
+        parser.error('Select a new private controller-pose directory under /run')
     account = pwd.getpwnam(USER)
     if (account.pw_uid, account.pw_gid) != (UID, GID) or not stat.S_ISFIFO(os.fstat(args.input_fd).st_mode):
         parser.error('Expected the selected graphics account and a live producer pipe; files are not input')

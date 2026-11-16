@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import stat
+from device_profile import validate_device
 
 
 def validate_sdsp_listener(data):
@@ -133,6 +134,7 @@ def load(path):
             if (not value.startswith('/run/') or '..' in Path(value).parts or
                     any(c.isspace() for c in value) or '\0' in value):
                 raise ValueError('Hand endpoints must be ordinary absolute /run paths')
+    validate_device(data)
     data['_path'] = str(path)
     return data
 

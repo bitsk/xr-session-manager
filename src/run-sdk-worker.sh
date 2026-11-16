@@ -20,14 +20,13 @@ while [[ $# -gt 0 ]]; do
 done
 [[ $(id -u) == 0 && $(uname -m) == aarch64 ]]
 session_modules=$(dirname -- "$(readlink -e -- "${BASH_SOURCE[0]}")")
-session_rootfs=$(python3 - "$session_modules" <<'PY'
+python3 - "$session_modules" <<'PYDEVICE'
 import sys
 sys.path.insert(0, sys.argv[1])
-from common import ROOTFS
-print(ROOTFS)
-PY
-)
-[[ $(cat /etc/a081-rootfs-id) == "$session_rootfs" ]]
+from common import PROFILE
+from device_profile import require_device
+require_device(PROFILE)
+PYDEVICE
 resolve_private_opt() {
     python3 - "$session_modules" "$1" <<'PY'
 import sys
@@ -37,13 +36,12 @@ print(trusted_opt_path(sys.argv[2]).resolve(strict=True))
 PY
 }
 private_opt=$(resolve_private_opt /opt)
-grep -q A081 /proc/device-tree/model
 [[ $sdk_root == /opt/* && $worker == /opt/* ]]
 [[ $packet_fd =~ ^[0-9]+$ && $packet_fd -ge 3 ]]
 [[ $duration =~ ^[0-9]+$ && $duration -le 300 ]]
 [[ -z $candidate_profile || $candidate_profile == sdk-world-to-portrait-v1 ]]
 [[ -z $snpe_runtime || ( $snpe_runtime == dsp && -n $cdsp_runtime ) ]]
-[[ $input_socket =~ ^/run/a081-controller-input-[a-zA-Z0-9_-]+/input.sock$ ]]
+[[ $input_socket =~ ^/run/(a081|xr-vr700)-controller-input-[a-zA-Z0-9_-]+/input.sock$ ]]
 sdk_root=$(resolve_private_opt "$sdk_root")
 worker=$(resolve_private_opt "$worker")
 [[ $sdk_root == "$private_opt/"* && $worker == "$private_opt/"* ]]

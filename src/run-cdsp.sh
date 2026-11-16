@@ -1,12 +1,14 @@
 #!/bin/bash
 # Bounded original-library stages on the real A081; caller owns the device window.
 set -euo pipefail
-[[ $(id -u) == 0 && $(uname -m) == aarch64 ]]
-case "$(cat /etc/a081-rootfs-id)" in
-    a081-steamos-arm64|a081-openkylin-3.0-arm64) ;;
-    *) exit 1 ;;
-esac
-grep -q A081 /proc/device-tree/model
+session_modules=$(dirname -- "$(readlink -e -- "${BASH_SOURCE[0]}")")
+python3 - "$session_modules" <<'PYDEVICE'
+import sys
+sys.path.insert(0, sys.argv[1])
+from common import PROFILE
+from device_profile import require_device
+require_device(PROFILE)
+PYDEVICE
 base=$(readlink -f "${1:?Usage: run-cdsp.sh deployed-base version|init|health|imu-live [daemon] [plugin]}")
 stage=${2:?Select version, init, health or imu-live}
 case "$stage" in version|init|health|imu-live) ;; *) exit 2;; esac
