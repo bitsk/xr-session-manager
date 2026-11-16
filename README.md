@@ -90,9 +90,12 @@ availability alone does not establish a live camera view. Losing provider status
 clears passthrough/double-tap requests. Existing double-tap detection remains an
 experimental session-owned action on the same preference.
 
-This integration has an offline validation gate. Installing the packages does not
-activate a camera profile or promote a hardware baseline; MIX and wearer acceptance
-must be recorded separately before publication of the validated combination.
+MIX deployment has exercised runtime alpha/opaque switching, an independent
+Vulkan2 client and normal scene shutdown with desktop restoration. Basic wearer
+visibility was confirmed. The tracking producer still returns a nonzero exit on
+shutdown, so the overall session validation gate remains incomplete; see the
+[architecture acceptance record](https://github.com/bitsk/openkylin-xr-docs/blob/main/wiki/product-architecture.md).
+Installing packages does not activate a camera profile or promote a hardware baseline.
 
 Packaged drivers, head plugins and controller launchers follow the installed
 system packages. The boot service reads the profile on each start and does not
