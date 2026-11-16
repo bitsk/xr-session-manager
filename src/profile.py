@@ -126,6 +126,8 @@ def load(path):
     hand = data.get('hand_tracking', {})
     if (not isinstance(hand, dict) or type(hand.get('enabled', False)) is not bool):
         raise ValueError('Hand tracking requires an explicit enabled boolean')
+    if type(hand.get('runtime_input', True)) is not bool:
+        raise ValueError('Hand runtime input selection must be boolean')
     if hand.get('enabled'):
         if not re.fullmatch('[A-Za-z0-9_.@-]+[.]service', hand.get('unit', '')):
             raise ValueError('Hand tracking requires an explicit consumer unit')

@@ -156,7 +156,7 @@ def environment(data):
     env.pop('XR_HAND_STATE_SOCKET', None)
     env.pop('XR_SHELL_INPUT_MODE', None)
     hand = PROFILE.get('hand_tracking', {})
-    if hand.get('enabled'):
+    if hand.get('enabled') and hand.get('runtime_input', True):
         env['XR_HAND_STATE_SOCKET'] = hand['state_socket']
     env.update(PROFILE.get('runtime_environment', {}))
     return env
