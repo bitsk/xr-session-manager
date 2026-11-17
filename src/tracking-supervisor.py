@@ -145,7 +145,7 @@ finally:
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         result.setdefault('cleanup_errors', []).append('imu_session: ' + str(error))
     result['controller'] = controller.stop()
-    if not result['controller']['pass']:
+    if not result['controller']['cleanup_pass']:
         result.setdefault('cleanup_errors', []).append('controller_session')
     # Head, direct IMU and controller consumers have all exited. A CDSP-only
     # wrapper cannot require global DMA zero while the SDSP producer is live.
@@ -171,7 +171,7 @@ finally:
         result['observer_exit'] = observer.returncode
     result['stop_requested'] = stopping
     result['completed_monotonic_ns'] = time.monotonic_ns()
-    result['pass'] = not result.get('error') and not result.get('cleanup_errors') and all(
+    result['pass'] = not result.get('error') and not result.get('cleanup_errors') and result['controller']['pass'] and all(
         result.get(name + '_exit') == 0 for name in ('producer', 'relay', 'observer'))
     path = Path(data['tracking_result'])
     temporary = path.with_suffix('.tmp')

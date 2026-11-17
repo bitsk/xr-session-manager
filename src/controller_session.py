@@ -324,6 +324,10 @@ class ControllerSession:
                 self.result.setdefault('cleanup_errors', []).append('input_socket_cleanup: ' + str(error))
         for log in self.logs:
             log.close()
+        # A failed startup can still release every owned resource. Keep that
+        # cleanup outcome independent of initialization and runtime success.
+        self.result['cleanup_pass'] = (not self.result.get('cleanup_errors') and
+            all(process.poll() is not None for process in self.processes.values()))
         self.result['pass'] = (not self.plan or (self.result['started'] and not self.result.get('cleanup_errors') and
             all(self.result.get(name + '_exit') == 0 for name in self.processes)))
         self.result['completed_monotonic_ns'] = time.monotonic_ns()
