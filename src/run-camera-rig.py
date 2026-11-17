@@ -483,14 +483,28 @@ def preconverge_tracking():
             result['startup_ae']['table_limit'] = not result['startup_ae']['converged']
             break
     result['startup_ae']['final_applied'] = rounds[-1]
-    for slot in slots[:2]:
+    if not controller_exposure_profile:
+        # Fixed four-camera hand capture requires equal real exposures.
+        # Without a separate controller exposure protocol, hold the AE result
+        # on both pairs before the final shared producer starts.
+        lines, gain = rounds[-1]['exposure_lines'], rounds[-1]['gain_v4l2']
+        for slot in slots[2:]:
+            run(['v4l2-ctl', '-d', slot['sensor_subdev'], '-c', f'exposure={lines},gain={gain}'])
+            values = run(['v4l2-ctl', '-d', slot['sensor_subdev'], '-C', 'exposure,gain'])
+            actual = dict((a, int(b)) for a, b in re.findall(r'^(\w+): (\d+)', values, re.M))
+            assert actual == dict(exposure=lines, gain=gain), actual
+            slot.update(fixed_nominal_exposure_ns=lines * 928 * 10**9 // 48000000,
+                        fixed_gain_v4l2=gain, fixed_nominal_linear_gain=gain / 16.0)
+    for slot in slots:
         record(f"slot{slot['id']}-post-ae-controls.txt", ['v4l2-ctl', '-d',
             slot['sensor_subdev'], '-C', 'exposure,gain,frame_synchronization,horizontal_blanking,pixel_rate'])
     result['sensor_fixed_control_profile'].update(
         name='stock-ov7251-startup-ae-held', exposure_lines=rounds[-1]['exposure_lines'],
         gain_v4l2=rounds[-1]['gain_v4l2'], nominal_linear_gain=rounds[-1]['gain_v4l2'] / 16.0,
-        gain_v4l2_by_slot=[rounds[-1]['gain_v4l2']] * 2 + [controller_gain] * 2,
-        exposure_lines_by_slot=[rounds[-1]['exposure_lines']] * 2 + [controller_exposure_lines] * 2,
+        gain_v4l2_by_slot=[slot['fixed_gain_v4l2'] for slot in slots],
+        exposure_lines_by_slot=[rounds[-1]['exposure_lines']] * 2 +
+            ([controller_exposure_lines] * 2 if controller_exposure_profile else
+             [rounds[-1]['exposure_lines']] * 2),
         exposure_and_qcft_timing_unchanged=False)
 
 
