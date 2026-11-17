@@ -21,7 +21,9 @@ UID = PROFILE.get('uid', 1000)
 GID = PROFILE.get('gid', 1000)
 SESSION_HOME = Path(PROFILE.get('home', '/home/steamos'))
 ROOTFS = PROFILE.get('rootfs_id', 'a081-steamos-arm64')
-STEAMVR = Path(PROFILE.get('steamvr', '/opt/steamvr'))
+# SteamVR compares server/client runtime paths as strings. Use the same real
+# directory for its registry, overrides, executable paths and library search.
+STEAMVR = Path(PROFILE.get('steamvr', '/opt/steamvr')).resolve()
 RUNTIME_LIBRARY_PATH = ':'.join(dict.fromkeys(
     [*PROFILE.get('runtime_library_paths', []), str(STEAMVR / 'bin/linuxarm64')]))
 UTILITIES = Path(PROFILE.get('utilities', '/opt/mix-steamvr/bin'))
