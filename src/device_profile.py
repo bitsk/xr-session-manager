@@ -102,8 +102,14 @@ def validate_device(profile):
     if model == 'vr700' or head is not None:
         if not isinstance(head, dict) or head.get('cvp_mode') not in ('stock', 'disabled'):
             raise ValueError('Explicit head tracker XML selection required')
-        if model == 'vr700' and head['cvp_mode'] != 'stock':
-            raise ValueError('VR700 currently requires its stock tracker configuration')
+        if model == 'vr700':
+            # Both variants select branches in the identical shipped tracker.
+            config_hashes = {
+                'stock': 'aeef461d9ac5b191f0d2c3e83de3a5d45f305b0f7286c8fc4c5bcecb3b612db9',
+                'disabled': 'f67e7189447212a13b82bb18cc14161221e84d1f36eece205eed6a61ed9be276',
+            }
+            if head.get('config_sha256') != config_hashes[head['cvp_mode']]:
+                raise ValueError('VR700 requires the exact selected tracker configuration digest')
         for key in ('config', 'calibration'):
             if (not ordinary_path(head.get(key)) or
                     not re.fullmatch(r'[0-9a-f]{64}', head.get(key + '_sha256', ''))):
