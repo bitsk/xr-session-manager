@@ -472,6 +472,18 @@ def preconverge_tracking():
                 result['startup_ae'].setdefault('cleanup_errors', []).extend(phase_cleanup_errors)
                 raise RuntimeError('Startup AE cleanup failed: ' + '; '.join(phase_cleanup_errors))
         assert phase_capture.returncode == 0, ('Startup AE capture failed', epoch)
+        if sensor_master:
+            # The CCI clients suspend asynchronously. Finish the powered-down
+            # epoch before another STREAMON can overlap that transition.
+            idle_deadline = time.monotonic() + 3
+            power = [Path('/sys/bus/i2c/devices') / slot['sensor_entity'].split()[1] /
+                     'power/runtime_status' for slot in slots]
+            while any(p.read_text().strip() != 'suspended' for p in power):
+                if stop_requested:
+                    raise StopRequested()
+                if time.monotonic() >= idle_deadline:
+                    raise TimeoutError('Startup AE sensor power-down incomplete')
+                time.sleep(.01)
         next_setting = ae.update(luma, 1)
         rounds.append(dict(**setting, exposure_lines=lines, gain_v4l2=gain,
             actual_exposure_ns=slots[0]['fixed_nominal_exposure_ns'], eye_luma=eye_means,
