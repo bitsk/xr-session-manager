@@ -208,6 +208,7 @@ for slot in slots:
         slot['frame_synchronization'] = 1 if slot['id'] == rig['master_slot'] else 2
     else:
         slot['frame_synchronization'] = 2 if external_fsin else 0
+saved_power_controls = {}
 saved_control_names = ('exposure', 'gain', 'frame_synchronization', 'vertical_blanking',
                        'horizontal_flip', 'vertical_flip')
 result = dict(kernel=platform.release(), slots=slots, events=[],
@@ -473,18 +474,6 @@ def preconverge_tracking():
                 result['startup_ae'].setdefault('cleanup_errors', []).extend(phase_cleanup_errors)
                 raise RuntimeError('Startup AE cleanup failed: ' + '; '.join(phase_cleanup_errors))
         assert phase_capture.returncode == 0, ('Startup AE capture failed', epoch)
-        if sensor_master:
-            # The CCI clients suspend asynchronously. Finish the powered-down
-            # epoch before another STREAMON can overlap that transition.
-            idle_deadline = time.monotonic() + 3
-            power = [Path('/sys/bus/i2c/devices') / slot['sensor_entity'].split()[1] /
-                     'power/runtime_status' for slot in slots]
-            while any(p.read_text().strip() != 'suspended' for p in power):
-                if stop_requested:
-                    raise StopRequested()
-                if time.monotonic() >= idle_deadline:
-                    raise TimeoutError('Startup AE sensor power-down incomplete')
-                time.sleep(.01)
         next_setting = ae.update(luma, 1)
         rounds.append(dict(**setting, exposure_lines=lines, gain_v4l2=gain,
             actual_exposure_ns=slots[0]['fixed_nominal_exposure_ns'], eye_luma=eye_means,
@@ -596,6 +585,16 @@ try:
     printk.write_text('4\n')
     debug.write_text('N\n' if args.timing else 'Y\n')
     if startup_ae:
+        if sensor_master:
+            # Own sensor power across the complete exposure sequence. An AE
+            # STREAMOFF ends a measurement epoch, not the capture session.
+            # Keeping MCLK/reset stable avoids powering down a shared sensor
+            # pair between closely spaced control and STREAMON operations.
+            for slot in slots:
+                control = Path('/sys/bus/i2c/devices') / slot['sensor_entity'].split()[1] / 'power/control'
+                saved_power_controls[control] = control.read_text().strip()
+                control.write_text('on\n')
+            result['sensor_power_held_for_startup_ae'] = True
         preconverge_tracking()
         # Every AE capture and watcher has exited. Hold reset through the
         # final sensor setup/STREAMON, before any exposure epoch is armed.
@@ -831,6 +830,11 @@ finally:
     for slot in slots:
         if slot['id'] in saved_intervals:
             cleanup_step('slot_restore_' + str(slot['id']), lambda slot=slot: restore_slot(slot))
+
+    for control, value in saved_power_controls.items():
+        cleanup_step('sensor_power_restore_' + control.parent.parent.name,
+                     lambda control=control, value=value: control.write_text(value + '\n'))
+    result['saved_sensor_power_controls'] = {str(p): v for p, v in saved_power_controls.items()}
 
     if request:
         cleanup_step('camera_active_low', lambda: request.set_value(active_gpio, Value.INACTIVE))

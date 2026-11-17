@@ -1,3 +1,9 @@
+xr-session-manager (0.3.13) unstable; urgency=medium
+
+  * Hold VR700 sensor power across startup exposure measurement epochs.
+
+ -- bits <bigbits@hackx.cc>  Tue, 17 Nov 2026 20:28:44 +0800
+
 xr-session-manager (0.3.12) unstable; urgency=medium
 
   * Select head-camera startup exposure from the device session profile.
