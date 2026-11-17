@@ -91,8 +91,7 @@ try:
             '--cdsp-runner', str(PROGRAMS / 'run-cdsp.sh'),
             '--cdsp-daemon', str(tracking / 'hexagonrpcd-a081')],
             dict(os.environ, A081_QVR_TRACKING_SOCKET=data['raw_socket'],
-                 A081_QVR_IMU_HISTORY=data['producer_done'] + '.imu',
-                 A081_QVR_IMU_READER_GID=str(GID), **controller_env, **hands.environment(),
+                 **controller_env, **hands.environment(),
                  **producer_environment(PROFILE), **imu_env))
     source_ended = None
     while producer.poll() is None and not stopping:

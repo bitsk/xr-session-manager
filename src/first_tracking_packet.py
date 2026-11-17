@@ -11,12 +11,10 @@ import stat
 import struct
 import time
 
-# Production xr-desktop/system/tracking/a081_tracking_wire.h, little-endian v2.
-# The separately frozen qiyu-head-tracking v1 header is not this deployed ABI.
+# xr-head-tracking production-v2/a081_tracking_wire.h, little-endian.
 WIRE = struct.Struct('<4I8Q14f8I18f')
 assert WIRE.size == 240
 MAGIC, VERSION, KNOWN_FLAGS, CAMERA_SUBMITTED = 0x54523841, 2, 15, 8
-MAX_AGE_NS = 100_000_000
 TIMEOUT_SECONDS = 60
 
 
@@ -75,7 +73,7 @@ def _packet_evidence(payload, values, received_ns):
 
 
 def wait_for_first_tracking_packet(data, server, graphics_uid):
-    """Wait for fresh CAMERA_SUBMITTED evidence, without gating pose validity."""
+    """Wait for CAMERA_SUBMITTED published in this readiness epoch, without gating pose validity."""
     if os.geteuid() != graphics_uid:
         raise RuntimeError('First-packet subscriber must use the selected graphics UID')
     path = Path(data['public_socket'])
@@ -87,7 +85,7 @@ def wait_for_first_tracking_packet(data, server, graphics_uid):
     evidence = {'format': 'qiyu-tracking-first-packet-v1', 'trial': data['trial'],
                 'wire_version': VERSION, 'wire_bytes': WIRE.size,
                 'status': 'waiting', 'socket': str(path), 'subscriber_uid': os.geteuid(),
-                'timeout_seconds': TIMEOUT_SECONDS, 'max_age_ns': MAX_AGE_NS,
+                'timeout_seconds': TIMEOUT_SECONDS,
                 'pose_validity_gate_applied': False, 'received_packets': 0, 'rejected': {},
                 'started_monotonic_ns': time.monotonic_ns()}
     output.write_text(json.dumps(evidence, indent=2) + '\n')
@@ -137,8 +135,8 @@ def wait_for_first_tracking_packet(data, server, graphics_uid):
                     reason = 'session_or_sequence'
                 elif values[3] & ~KNOWN_FLAGS:
                     reason = 'unknown_flags'
-                elif not 0 <= now_ns - values[9] <= MAX_AGE_NS:
-                    reason = 'send_timestamp_not_fresh'
+                elif not evidence['started_monotonic_ns'] <= values[9] <= now_ns:
+                    reason = 'send_timestamp_outside_readiness_epoch'
                 elif not values[3] & CAMERA_SUBMITTED:
                     reason = 'camera_not_submitted'
             if reason is not None:

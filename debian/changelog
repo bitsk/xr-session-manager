@@ -1,3 +1,12 @@
+xr-session-manager (0.3.16) unstable; urgency=medium
+
+  * Remove raw-gyro catch-up exports and the retired tracking-source selector
+    from the native OEM head-pose session.
+  * Use the real readiness-start epoch instead of an arbitrary 100ms packet
+    age limit for optional first-camera publication evidence.
+
+ -- bits <bigbits@hackx.cc>  Wed, 18 Nov 2026 00:37:49 +0800
+
 xr-session-manager (0.3.15) unstable; urgency=medium
 
   * Apply held startup exposure to all views in fixed hand capture.
