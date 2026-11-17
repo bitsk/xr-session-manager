@@ -55,14 +55,16 @@ def controllers(path):
     hands = [dict(counts=Counter(), flags=Counter(), profiles=Counter(), confidence=Counter()) for _ in range(2)]
     for b in packets(path, wire.size):
         v = wire.unpack(b)
-        if v[:3] != (0x43503841, 1, 96) or v[8] > 1 or v[11] or v[-1]:
+        if (v[:3] != (0x43503841, 2, 96) or v[8] > 1 or v[3] & ~127 or
+                v[11] & 0xe0f0000f or v[-1] & 0xffff0000):
             raise ValueError('Unexpected controller packet header')
         flags, sample, sent, profile, confidence = v[3], v[6], v[7], v[9], v[10]
         h = hands[v[8]]
         h['counts']['records'] += 1
         h['counts']['connected'] += bool(flags & 1)
         h['counts']['optical_valid'] += bool(flags & 32)
-        h['counts']['eligible_at_send_not_delivery'] += (flags == 63 and profile == 1 and confidence >= .1 and
+        h['counts']['controls_valid'] += bool(flags & 64)
+        h['counts']['eligible_at_send_not_delivery'] += (flags & 31 == 31 and profile == 1 and confidence >= .1 and
             all(math.isfinite(x) for x in v[12:19]) and 0 < sample <= sent and sent - sample < 100000000 and
             abs(sum(x * x for x in v[15:19]) - 1) < .01)
         h['flags'][str(flags)] += 1

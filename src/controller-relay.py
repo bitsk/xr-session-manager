@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Root relay of unchanged real SDK controller packets to the graphics user.
 
-Input is a pipe carrying the 96-byte a081_controller_pose_packet (v1 or v2), never JSON
+Input is a pipe carrying the current 96-byte a081_controller_pose_packet, never JSON
 or a replay file. No timestamps, coordinate profiles or validity flags are
 created here. Closing the source closes subscribers and invalidates poses.
 """
@@ -83,11 +83,10 @@ def main():
                     while len(pending) >= WIRE.size:
                         packet = bytes(pending[:WIRE.size]); del pending[:WIRE.size]
                         values = WIRE.unpack(packet)
-                        v2 = values[1] == 2
-                        if (values[0] != 0x43503841 or values[1] not in (1, 2) or values[2] != 96 or
-                            values[3] & ~(127 if v2 else 63) or
+                        if (values[:3] != (0x43503841, 2, 96) or
+                            values[3] & ~127 or
                             not values[4] or not values[5] or values[8] > 1 or values[9] > 1 or
-                            values[11] & (0xe0f0000f if v2 else ~0) or values[-1] & (0xffff0000 if v2 else ~0)):
+                            values[11] & 0xe0f0000f or values[-1] & 0xffff0000):
                             raise ValueError('producer packet contract mismatch')
                         if record:
                             fs = os.fstatvfs(record.fileno())

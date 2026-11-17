@@ -1,3 +1,9 @@
+xr-session-manager (0.3.7) unstable; urgency=medium
+
+  * Use the current controller contract in the live relay and session summary.
+
+ -- bits <bigbits@hackx.cc>  Tue, 17 Nov 2026 10:08:58 +0800
+
 xr-session-manager (0.3.6) unstable; urgency=medium
 
   * Require the direct IMU and head-consumer clock-domain interface updates.
