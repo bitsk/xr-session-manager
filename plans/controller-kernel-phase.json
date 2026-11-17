@@ -1,11 +1,11 @@
 {
   "format": "a081-controller-session-plan-v1",
   "producer_argv": [
-    "/opt/mix-vr-shell-controller/run-sdk-worker.sh",
+    "/usr/lib/xr/session-manager/run-sdk-worker.sh",
     "--root",
     "/opt/mix-controller-pose-stock",
     "--worker",
-    "/opt/mix-vr-shell-controller/controller-sdk-pose",
+    "/usr/lib/aarch64-linux-gnu/xr/controller/controller-sdk-pose",
     "--input-socket",
     "/run/a081-controller-input-kernelphase-r1/input.sock",
     "--output-fd",
@@ -23,7 +23,7 @@
     "A081_STOCK_ISO100_REAL_GAIN": "1"
   },
   "radio_argv": [
-    "/opt/mix-vr-shell-controller/controller-radio",
+    "/usr/bin/xr-controller-radio",
     "--socket",
     "/run/a081-controller-input-kernelphase-r1/input.sock",
     "--camera-time",

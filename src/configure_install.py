@@ -109,6 +109,8 @@ def main():
     if profile.get('controller_transport', {}).get('type') == 'uart':
         required.pop('controller-radio')
         required['controller-uart'] = Path('/usr/bin/xr-controller-uart')
+    installed_controller = {name for name, path in required.items()
+                            if path.is_relative_to(library / 'controller')}
     forbidden = {'.py', '.pyc', '.sh', '.c', '.cc', '.cpp', '.h', '.hpp', '.patch'}
 
     def excluded(relative):
@@ -145,9 +147,10 @@ def main():
         source = inside(installed)
         if not source.is_file():
             raise FileNotFoundError('Install the owning component first: ' + str(installed))
-        target = capsule / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, target)
+        if relative not in installed_controller:
+            target = capsule / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
         imported[relative] = dict(installed=str(installed))
     driver = library / 'monado'
     binary = inside(driver / 'bin/linuxarm64/driver_monado.so')
@@ -180,13 +183,11 @@ def main():
             installed = inside(worker)
             if not installed.is_file():
                 raise FileNotFoundError('Install xr-controller-worker-bionic first')
-            destination = capsule / 'controller-sdk-pose'
-            shutil.copy2(installed, destination)
-            argv[worker_index] = str(args.capsule / destination.name)
+            argv[worker_index] = str(worker)
             if '--worker-sha256' in argv:
                 index = argv.index('--worker-sha256')
                 del argv[index:index + 2]
-            imported[destination.name] = dict(installed=str(worker))
+            imported['controller-sdk-pose'] = dict(installed=str(worker))
         if plan.get('radio_argv'):
             plan['radio_argv'][0] = ('/usr/bin/xr-controller-uart'
                                      if profile.get('controller_transport', {}).get('type') == 'uart'

@@ -1,6 +1,7 @@
-xr-session-manager (0.3.7) unstable; urgency=medium
+xr-session-manager (0.3.8) unstable; urgency=medium
 
   * Use the current controller contract in the live relay and session summary.
+  * Run the installed controller worker and DSP adapters directly.
 
  -- bits <bigbits@hackx.cc>  Tue, 17 Nov 2026 10:08:58 +0800
 

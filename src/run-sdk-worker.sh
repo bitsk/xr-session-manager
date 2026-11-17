@@ -36,29 +36,37 @@ print(trusted_opt_path(sys.argv[2]).resolve(strict=True))
 PY
 }
 private_opt=$(resolve_private_opt /opt)
-[[ $sdk_root == /opt/* && $worker == /opt/* ]]
+[[ $sdk_root == /opt/* && $worker == /usr/lib/aarch64-linux-gnu/xr/controller/controller-sdk-pose ]]
 [[ $packet_fd =~ ^[0-9]+$ && $packet_fd -ge 3 ]]
 [[ $duration =~ ^[0-9]+$ && $duration -le 300 ]]
 [[ -z $candidate_profile || $candidate_profile == sdk-world-to-portrait-v1 ]]
 [[ -z $snpe_runtime || ( $snpe_runtime == dsp && -n $cdsp_runtime ) ]]
 [[ $input_socket =~ ^/run/(a081|xr-vr700)-controller-input-[a-zA-Z0-9_-]+/input.sock$ ]]
 sdk_root=$(resolve_private_opt "$sdk_root")
-worker=$(resolve_private_opt "$worker")
-[[ $sdk_root == "$private_opt/"* && $worker == "$private_opt/"* ]]
+[[ $sdk_root == "$private_opt/"* ]]
+python3 - "$worker" <<'PYWORKER'
+import pathlib, stat, sys
+path = pathlib.Path(sys.argv[1])
+for item in [*reversed(path.parents), path]:
+    info = item.lstat()
+    if info.st_uid != 0 or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
+        raise ValueError('Installed controller path must be root-owned and immutable')
+PYWORKER
 input_directory=${input_socket%/*}
 [[ -d $sdk_root && -f $sdk_root/manifest.json && -x $worker ]]
 [[ -d $input_directory && ! -e $input_socket && ! -L $input_directory ]]
 [[ -p /proc/self/fd/$packet_fd ]]
 if [[ -n $cdsp_runtime ]]; then
     cdsp_runtime=$(resolve_private_opt "$cdsp_runtime")
-    cdsp_components=${worker%/*}/controller-dsp
+    cdsp_components=${worker%/*}
     [[ $cdsp_runtime == "$private_opt/"* && -c /dev/fastrpc-cdsp ]]
     [[ -f $cdsp_runtime/dsp/cdsp/fastrpc_shell_3 && -d $cdsp_components ]]
 fi
 if [[ -n $snapshot_dir ]]; then
-    [[ $snapshot_dir == "${worker%/*}/tracking/runs/"*/controller-sdk-frames ]]
+    [[ $snapshot_dir == /opt/*/tracking/runs/*/controller-sdk-frames ]]
     sdk_log_shim=${worker%/*}/liba081-sdk-log.so
     mkdir -m 700 -- "$snapshot_dir"
+    snapshot_dir=$(resolve_private_opt "$snapshot_dir")
 fi
 unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT
 # exec preserves the explicitly inherited binary output pipe. --kill-child
