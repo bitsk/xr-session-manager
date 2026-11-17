@@ -1,3 +1,9 @@
+xr-session-manager (0.3.12) unstable; urgency=medium
+
+  * Select head-camera startup exposure from the device session profile.
+
+ -- bits <bigbits@hackx.cc>  Tue, 17 Nov 2026 20:22:05 +0800
+
 xr-session-manager (0.3.11) unstable; urgency=medium
 
   * Run bounded OV7251 startup exposure convergence with sensor-driven sync.

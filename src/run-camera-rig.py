@@ -50,7 +50,8 @@ diagnostic_logs = os.environ.get('XR_DIAGNOSTIC_LOGS') == '1'
 def open_text_log(path):
     return path.open('w') if diagnostic_logs else open(os.devnull, 'w')
 
-startup_ae = os.environ.get('A081_QVR_STARTUP_AE', '')
+startup_ae = PROFILE.get('head_tracking', {}).get(
+    'startup_ae', os.environ.get('A081_QVR_STARTUP_AE', ''))
 if startup_ae not in ('', 'stock-ov7251'):
     parser.error('Unknown startup AE policy')
 # stock-sensor-exposure.jsonl: ISO200 -> real2/reg32; ISO862 -> real8.62/reg137.

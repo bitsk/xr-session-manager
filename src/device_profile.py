@@ -102,6 +102,8 @@ def validate_device(profile):
     if model == 'vr700' or head is not None:
         if not isinstance(head, dict) or head.get('cvp_mode') not in ('stock', 'disabled'):
             raise ValueError('Explicit head tracker XML selection required')
+        if head.get('startup_ae', '') not in ('', 'stock-ov7251'):
+            raise ValueError('Unsupported head camera startup exposure policy')
         if model == 'vr700':
             # Both variants select branches in the identical shipped tracker.
             config_hashes = {
