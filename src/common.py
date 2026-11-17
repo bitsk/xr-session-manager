@@ -102,7 +102,7 @@ def environment(data):
     env = dict(os.environ)
     for name in ('LD_PRELOAD', 'VR_DRIVER_PATH', 'STEAMVR_VRENV', 'VK_ICD_FILENAMES',
                  'LIBGL_DRIVERS_PATH', 'GBM_BACKENDS_PATH', '__EGL_VENDOR_LIBRARY_FILENAMES',
-                 'LIBGL_ALWAYS_SOFTWARE', 'gamescope_vr_use_modifiers'):
+                 'LIBGL_ALWAYS_SOFTWARE', 'gamescope_vr_use_modifiers', 'TU_A081_KMS_DEVICE'):
         env.pop(name, None)
     state = Path(data['directory'])
     env.update({
@@ -118,11 +118,13 @@ def environment(data):
         'A081_QVR_IMU_HISTORY': data['producer_done'] + '.imu',
         'XRT_COMPOSITOR_SCALE_PERCENTAGE': '100', 'XRT_LOG': 'info' if data.get('diagnostic_recording', {}).get('XR_DIAGNOSTIC_LOGS') == '1' else 'warn',
         'VK_DRIVER_FILES': KMS_ICD,
-        'TU_A081_KMS_DEVICE': data['kms_device'], 'MESA_LOADER_DRIVER_OVERRIDE': 'zink',
+        'MESA_LOADER_DRIVER_OVERRIDE': 'zink',
         'QT_QPA_PLATFORM': 'xcb', 'XDG_RUNTIME_DIR': '/run/user/' + str(UID),
         'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/run/user/' + str(UID) + '/bus',
         'MIX_VR_SHELL_TRIAL': data['trial'],
     })
+    if PROFILE.get('display_topology', 'split') == 'split':
+        env['TU_A081_KMS_DEVICE'] = data['kms_device']
     env.update(data.get('diagnostic_recording', diagnostic_recording()))
     env['XR_SYSTEM_CONTROLS_COMMAND'] = json.dumps(['/usr/bin/xr-session', 'controls'])
     env.pop('XR_CONTROLLER_MODEL_DIR', None)

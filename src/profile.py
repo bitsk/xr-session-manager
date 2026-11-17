@@ -57,6 +57,9 @@ def load(path):
             raise ValueError('Expected ordinary absolute runtime library directory')
     if type(data.get('tracking_recovery_display_guard', False)) is not bool:
         raise ValueError('Tracking recovery display guard must be an explicit boolean')
+    topology = data.get('display_topology', 'split')
+    if not isinstance(topology, str) or topology not in ('unified', 'split'):
+        raise ValueError('Display topology must be unified or split')
     runtime_environment = data.get('runtime_environment', {})
     models = data.get('controller_render_models', {})
     if (not isinstance(models, dict) or
