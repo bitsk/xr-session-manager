@@ -1,3 +1,9 @@
+xr-session-manager (0.3.11) unstable; urgency=medium
+
+  * Run bounded OV7251 startup exposure convergence with sensor-driven sync.
+
+ -- bits <bigbits@hackx.cc>  Tue, 17 Nov 2026 20:17:14 +0800
+
 xr-session-manager (0.3.10) unstable; urgency=medium
 
   * Separate controller cleanup success from startup and runtime success.

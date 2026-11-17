@@ -84,8 +84,8 @@ rig = camera_rig(PROFILE)
 external_fsin = rig['synchronization'] == 'external-fsin'
 sensor_master = rig['synchronization'] == 'sensor-master'
 active_gpio, fsin_gpio = rig.get('active_gpio'), rig.get('fsin_gpio')
-if not external_fsin and (startup_ae or three_phase):
-    parser.error('The selected synchronization mode does not use the external-FSIN AE/three-phase protocol')
+if not external_fsin and three_phase:
+    parser.error('The three-phase protocol requires external FSIN')
 if sensor_master and not args.timing:
     parser.error('The sensor-master candidate requires real QCFT timing capture')
 transport = PROFILE.get('controller_transport', {'type': 'nordic-spi'})
@@ -407,14 +407,16 @@ def preconverge_tracking():
             phase_capture = subprocess.Popen([str(executable), '--camera-capture'], env=phase_env,
                 pass_fds=(read_fd,), stdout=handle, stderr=subprocess.STDOUT, start_new_session=True)
             deadline = time.monotonic() + 5
-            while not all(p.poll() == 0 for p in phase_watchers[1:]):
+            barrier_watchers = phase_watchers[1:] if external_fsin else phase_watchers
+            while not all(p.poll() == 0 for p in barrier_watchers):
                 if stop_requested:
                     raise StopRequested()
                 assert phase_capture.poll() is None, 'Startup AE capture exited before barrier'
                 if time.monotonic() > deadline:
                     raise TimeoutError('Startup AE first-frame barrier incomplete')
                 time.sleep(.002)
-            request.set_value(fsin_gpio, Value.ACTIVE)
+            if external_fsin:
+                request.set_value(fsin_gpio, Value.ACTIVE)
             marker.write_text(str(time.clock_gettime_ns(time.CLOCK_BOOTTIME)))
             images = [image_dir / f'camera-slot{i}-first.y8' for i in range(2)]
             while not all(p.exists() and p.stat().st_size == 640 * 480 for p in images):
@@ -455,7 +457,8 @@ def preconverge_tracking():
                     proc.kill()
                     proc.wait(timeout=2)
 
-            phase_cleanup('gate_low', lambda: request.set_value(fsin_gpio, Value.INACTIVE))
+            if external_fsin:
+                phase_cleanup('gate_low', lambda: request.set_value(fsin_gpio, Value.INACTIVE))
             if phase_capture is not None:
                 phase_cleanup('capture_stop', phase_stop_capture)
             for index, proc in enumerate(phase_watchers):
@@ -516,7 +519,7 @@ try:
         event('gate_low_before_setup')
     else:
         event('free_running_no_gpio_control')
-    if startup_ae:
+    if startup_ae and external_fsin:
         start_nordic('startup_ae', temporary_gate=True)
     run(['media-ctl', '-r'])
     for slot in slots:
