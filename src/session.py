@@ -225,6 +225,10 @@ def shutdown():
 
 
 def start(seconds, gain, driver_directory=None, controller_plan=None, controller_pose_socket=None, head_public_socket=None):
+    if SCENE['mode'] == 'command':
+        executable = Path(SCENE['argv'][0])
+        if not executable.is_file() or not os.access(executable, os.X_OK):
+            raise RuntimeError('Missing executable native scene: ' + str(executable))
     if active(UNIT):
         raise RuntimeError('VR shell already running')
     if UNIT_PATH.exists() and not UNIT_PATH.read_text().startswith(HEADER):
