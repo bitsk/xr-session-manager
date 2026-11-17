@@ -80,7 +80,7 @@ def wait_for_first_tracking_packet(data, server, graphics_uid):
         raise RuntimeError('First-packet subscriber must use the selected graphics UID')
     path = Path(data['public_socket'])
     if (path.parent.parent != Path('/run') or path.name != 'tracking.sock' or
-            not re.fullmatch('a081-qvr-pose-[A-Za-z0-9_-]+', path.parent.name)):
+            not re.fullmatch(r'(?:a081|xr-vr700)-qvr-pose-[A-Za-z0-9_-]+', path.parent.name)):
         raise RuntimeError('First-packet endpoint must match the session public relay')
     state = Path(data['directory'])
     output = state / 'tracking-first-packet.json'
