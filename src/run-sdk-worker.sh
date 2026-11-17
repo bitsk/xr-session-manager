@@ -49,7 +49,8 @@ import pathlib, stat, sys
 path = pathlib.Path(sys.argv[1])
 for item in [*reversed(path.parents), path]:
     info = item.lstat()
-    if info.st_uid != 0 or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
+    writable = info.st_mode & (0o022 if item == path or info.st_gid != 0 else 0o002)
+    if info.st_uid != 0 or writable or stat.S_ISLNK(info.st_mode):
         raise ValueError('Installed controller path must be root-owned and immutable')
 PYWORKER
 input_directory=${input_socket%/*}
