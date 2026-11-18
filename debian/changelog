@@ -1,3 +1,9 @@
+xr-session-manager (0.3.20) unstable; urgency=medium
+
+  * Select the configured window-system Vulkan ICD for native applications.
+
+ -- bits <bigbits@hackx.cc>  Thu, 19 Nov 2026 01:23:57 +0800
+
 xr-session-manager (0.3.19) unstable; urgency=medium
 
   * Allow the active configured XR user to launch root-registered applications

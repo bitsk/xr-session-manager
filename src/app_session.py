@@ -80,7 +80,14 @@ def main():
     scene = config['scene']
     scene.update(mode='command', argv=app['argv'], working_directory=config['home'],
                  wait_for_first_tracking_packet=True)
-    scene.setdefault('environment', {})['XR_APPLICATION_ID'] = args.application
+    scene_environment = scene.setdefault('environment', {})
+    scene_environment['XR_APPLICATION_ID'] = args.application
+    # Native applications use the profile's window-system-capable ICD. The
+    # compositor keeps its separate KMS ICD; a shell-only scene may use that
+    # headless renderer, which cannot create an application's X11 surface.
+    application_icd = trusted(config['system_icd'])
+    scene_environment['VK_DRIVER_FILES'] = str(application_icd)
+    scene_environment['VK_ICD_FILENAMES'] = str(application_icd)
     candidate.write_text(json.dumps(config, indent=2) + '\n')
     candidate.chmod(0o644)
     result = {'application': args.application, 'base_profile': str(base),
