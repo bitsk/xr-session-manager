@@ -136,3 +136,12 @@ remaining controller consumers and checks final FastRPC memory reclamation.
 The installed firmware/root sensor listener remains owned by the system.
 Changes are reversible through Git and rebuilding the selected source revision;
 this path does not generate or retain alternative sensor packages.
+
+## Installed OpenXR applications
+
+`app_session.py APPLICATION` reads one root-owned `/usr/share/xr/applications/`
+definition (`schema: 1`, absolute `argv`), then uses the active service profile and
+existing session API for scene shutdown/startup. Hardware ownership and graphics
+selection remain in the session manager. Normal completion restores the previous
+scene after successful resource cleanup; failures keep their operational result
+in `/run/xr-app-session/`. Desktop entries use the packaged Polkit action.

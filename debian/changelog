@@ -1,3 +1,9 @@
+xr-session-manager (0.3.18) unstable; urgency=medium
+
+  * Launch installed XR applications through the selected session and restore its scene.
+
+ -- bits <bigbits@hackx.cc>  Thu, 19 Nov 2026 00:15:43 +0800
+
 xr-session-manager (0.3.17) unstable; urgency=medium
 
   * Launch the canonical packaged pose observer instead of an asset-prefix copy.
