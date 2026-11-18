@@ -1,3 +1,10 @@
+xr-session-manager (0.3.19) unstable; urgency=medium
+
+  * Allow the active configured XR user to launch root-registered applications
+    without an unavailable graphical authentication agent.
+
+ -- bits <bigbits@hackx.cc>  Thu, 19 Nov 2026 01:07:58 +0800
+
 xr-session-manager (0.3.18) unstable; urgency=medium
 
   * Launch installed XR applications through the selected session and restore its scene.
