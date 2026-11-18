@@ -136,7 +136,7 @@ while time.monotonic() < deadline:
     time.sleep(0.1)
 else:
     raise RuntimeError('Native server IPC readiness timed out')
-start('pose-watch', [str(Path(PROFILE.get('pose_watch', str(PREFIX / 'pose-watch')))), str(runtime / 'libopenvr_api.so'), data['producer_done'],
+start('pose-watch', ['/usr/lib/aarch64-linux-gnu/xr/monado/pose-watch', str(runtime / 'libopenvr_api.so'), data['producer_done'],
                      'continuous' if data['seconds'] == 0 else 'bounded'])
 activation = start('activation', [str(runtime / 'vrcmd'), '--background', '--waitforquit'])
 # The native VR Dashboard directly hosts vrwebhelper. The optional desktop

@@ -1,3 +1,9 @@
+xr-session-manager (0.3.17) unstable; urgency=medium
+
+  * Launch the canonical packaged pose observer instead of an asset-prefix copy.
+
+ -- bits <bigbits@hackx.cc>  Wed, 18 Nov 2026 23:05:07 +0800
+
 xr-session-manager (0.3.16) unstable; urgency=medium
 
   * Remove raw-gyro catch-up exports and the retired tracking-source selector
