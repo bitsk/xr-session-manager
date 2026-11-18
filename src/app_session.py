@@ -32,6 +32,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('application')
     parser.add_argument('--seconds', type=int, default=0)
+    parser.add_argument('--supervise', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if os.geteuid() != 0 or not re.fullmatch('[a-z][a-z0-9-]{0,63}', args.application):
         parser.error('Use an installed application entry with administrator authentication')
@@ -42,6 +43,16 @@ def main():
     if app.get('schema') != 1 or not app.get('argv') or not Path(app['argv'][0]).is_absolute():
         raise ValueError('Invalid XR application definition')
     trusted(app['argv'][0])
+    if not args.supervise:
+        # A desktop launcher belongs to the scene it is about to stop. Move
+        # supervision into its own transient unit before switching that scene.
+        argv = ['systemd-run', '--unit=xr-app-' + args.application, '--collect',
+                '--property=KillMode=mixed', '--property=TimeoutStopSec=360']
+        if 'PKEXEC_UID' in os.environ:
+            argv += ['--setenv=PKEXEC_UID=' + os.environ['PKEXEC_UID']]
+        argv += ['/usr/bin/python3', str(Path(__file__).resolve()), args.application,
+                 '--supervise', '--seconds', str(args.seconds)]
+        return subprocess.run(argv, check=True).returncode
     lock = open('/run/lock/qiyu-xr-session-maintenance.lock', 'a+')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     # The active service identifies its actual selected configuration.
@@ -80,7 +91,7 @@ def main():
         argv = ['/usr/bin/xr-session', command]
         if command == 'start':
             argv += ['--seconds', '0']
-        subprocess.run(argv, env=env, check=True, timeout=300)
+        return subprocess.run(argv, env=env, check=command != 'stop', timeout=300).returncode
 
     def clean():
         record = json.loads(state.read_text())
@@ -90,7 +101,7 @@ def main():
     previous_clean = not previous_active
     try:
         if previous_active:
-            action(base, 'stop')
+            result['previous_stop_exit'] = action(base, 'stop')
             if not clean():
                 raise RuntimeError('Original scene did not finish cleanup')
             previous_clean = True
@@ -104,10 +115,13 @@ def main():
     finally:
         try:
             if attempted:
-                action(candidate, 'stop')
+                result['application_stop_exit'] = action(candidate, 'stop')
                 result['application_session'] = json.loads(state.read_text())
                 if not clean():
                     raise RuntimeError('Application cleanup failed; maintenance desktop retained')
+                scene_exit = result['application_session'].get('scene_stop', {}).get('exit')
+                if scene_exit not in (None, 0):
+                    result['errors'].append('Application scene exited with ' + str(scene_exit))
             if base.read_bytes() != original:
                 raise RuntimeError('Profile changed during play; automatic restart skipped')
             if previous_active and previous_clean and not active() and (not attempted or clean()):
