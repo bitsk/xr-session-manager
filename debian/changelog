@@ -1,3 +1,9 @@
+xr-session-manager (0.3.22) unstable; urgency=medium
+
+  * Pass the application Vulkan ICD and retire the full-session game launcher.
+
+ -- bits <bigbits@hackx.cc>  Sun, 22 Nov 2026 23:36:48 +0800
+
 xr-session-manager (0.3.21) unstable; urgency=medium
 
   * Start the optional hand DSP only in an enabled hand or automatic input mode.

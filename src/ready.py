@@ -164,6 +164,7 @@ else:
     scene_env['VK_DRIVER_FILES'] = SYSTEM_ICD
     scene_env.pop('TU_A081_KMS_DEVICE', None)
     scene_env.update(SCENE.get('environment', {}))
+    scene_env['XR_SCENE_APPLICATION_ICD'] = SYSTEM_ICD
     if scene_env.get('XR_RUNTIME_JSON'):
         scene_env['XR_RUNTIME_JSON'] = str(Path(scene_env['XR_RUNTIME_JSON']).resolve())
     from runtime_passthrough import scene_environment

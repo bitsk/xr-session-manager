@@ -139,9 +139,6 @@ this path does not generate or retain alternative sensor packages.
 
 ## Installed OpenXR applications
 
-`app_session.py APPLICATION` reads one root-owned `/usr/share/xr/applications/`
-definition (`schema: 1`, absolute `argv`), then uses the active service profile and
-existing session API for scene shutdown/startup. Hardware ownership and graphics
-selection remain in the session manager. Normal completion restores the previous
-scene after successful resource cleanup; failures keep their operational result
-in `/run/xr-app-session/`. Desktop entries use the packaged Polkit action.
+The active profile supplies the system Vulkan ICD to the native scene. The
+scene owner handles immersive app launch and return within the selected
+runtime. The system service continues running the compositor and tracking.

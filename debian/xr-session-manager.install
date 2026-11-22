@@ -1,5 +1,4 @@
 src/*.py usr/lib/xr/session-manager/
-config/org.openkylin.xr.application.policy usr/share/polkit-1/actions/
 src/*.sh usr/lib/xr/session-manager/
 plans usr/share/xr/session-manager/
 integration usr/share/xr/session-manager/
