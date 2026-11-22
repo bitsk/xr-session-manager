@@ -54,7 +54,7 @@ enable/disable、默认 target 或原保存状态，也不启动、停止或重�
 
 现有追踪监督器提供 `/run/xr-session/controls.sock` 的 seqpacket 控制接口，核对对端身份后接受活动账户的偏好修改。`xr-session controls get` 读取状态；`xr-session controls set input_mode auto` 选择 `auto`、`controllers` 或 `hands`。`hand_tracking_enabled`、`passthrough_enabled`、`double_tap_enabled` 接受 JSON 布尔值。偏好保存在 `/etc/xr/session-controls.json`，发布状态在 `/run/xr-session/controls.json`。
 
-手输入开关只管理已有独立消费者，保留头部相机所有权。透视应由运行时合成，相机由共同生产者统一管理。当前原生 MIX 运行时只提供 OPAQUE，故新版本报告透视和双敲透视不可用；不再因相机配置文件存在就声明支持。双敲检测复用既有头部 IMU 数据流，转发器允许 root 会话消费者和活动桌面账户。`double_tap_ready` 和 `double_tap_imu_samples` 区分开关状态与实际数据到达。默认关闭，阈值仍需真人验证。配置可用、源画面到达、渲染生效是不同状态，控制中心显示实际观察到的状态。
+手势识别默认关闭。选择手势模式会启用手势 DSP。在自动模式中可以手动开启手势识别用于自动切换。切到纯手柄模式会停止手势 DSP，返回自动模式时遵循已保存的手势开关。手势服务状态以 `hand_service_started` 为准。头部跟踪保留共享相机所有权。透视应由运行时合成，相机由共同生产者统一管理。当前原生 MIX 运行时只提供 OPAQUE，故新版本报告透视和双敲透视不可用；不再因相机配置文件存在就声明支持。双敲检测复用既有头部 IMU 数据流，转发器允许 root 会话消费者和活动桌面账户。`double_tap_ready` 和 `double_tap_imu_samples` 区分开关状态与实际数据到达。默认关闭，阈值仍需真人验证。配置可用、源画面到达、渲染生效是不同状态，控制中心显示实际观察到的状态。
 
 ## Recording storage policy
 

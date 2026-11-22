@@ -11,13 +11,14 @@ import select
 import socket
 import stat
 import struct
+import subprocess
 import threading
 import time
 from runtime_passthrough import read_status as read_passthrough_status
 
 RUNTIME = Path('/run/xr-session')
 PREFERENCES = Path('/etc/xr/session-controls.json')
-DEFAULTS = dict(input_mode='auto', hand_tracking_enabled=True,
+DEFAULTS = dict(input_mode='auto', hand_tracking_enabled=False,
                 passthrough_enabled=False, double_tap_enabled=False)
 
 
@@ -183,8 +184,29 @@ class Controls:
         atomic_json(RUNTIME / 'controls.json', self.snapshot())
 
     def start(self):
+        try:
+            self.sync_hand_service()
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            self.hands.result.update({'pass': False, 'error': repr(error)})
+            self.disable_failed_hand_service(str(error))
         self.publish()
         self.thread.start()
+
+    def sync_hand_service(self):
+        wanted = (self.available_hands and self.preferences['hand_tracking_enabled']
+                  and self.preferences['input_mode'] != 'controllers')
+        if wanted and not self.hands.started:
+            self.hands.start()
+        elif not wanted and self.hands.started:
+            result = self.hands.stop()
+            if result.get('stop_exit', 0) != 0:
+                raise RuntimeError('Hand service shutdown failed')
+
+    def disable_failed_hand_service(self, error):
+        self.last_error = error
+        self.preferences['hand_tracking_enabled'] = False
+        if self.preferences['input_mode'] == 'hands':
+            self.preferences['input_mode'] = 'controllers'
 
     def refresh_passthrough(self):
         now = time.monotonic()
@@ -219,22 +241,12 @@ class Controls:
         # Publish first: the runtime neutralizes input before DSP teardown.
         self.publish()
         try:
-            if values['hand_tracking_enabled'] and not self.hands.started:
-                self.hands.start()
-            elif not values['hand_tracking_enabled'] and self.hands.started:
-                result = self.hands.stop()
-                # A previous DSP failure stays in the trial result; the
-                # disable command succeeds when this stop actually completed.
-                if result.get('stop_exit', 0) != 0:
-                    raise RuntimeError('Hand service shutdown failed')
+            self.sync_hand_service()
             atomic_json(PREFERENCES, values, 0o600)
             if reason != 'double-tap':
                 self.tap.reset()
         except Exception as error:
-            self.last_error = str(error)
-            self.preferences['hand_tracking_enabled'] = False
-            if self.preferences['input_mode'] == 'hands':
-                self.preferences['input_mode'] = 'controllers'
+            self.disable_failed_hand_service(str(error))
             raise
         finally:
             self.publish()
@@ -280,9 +292,8 @@ class Controls:
         while not self.stopped.is_set():
             self.refresh_passthrough()
             if self.hands.started and not self.hands.result.get('pass',True) and not self.hands.transitioning:
-                self.last_error=self.hands.result.get('error','Hand tracking service failed')
-                self.preferences['hand_tracking_enabled']=False
-                if self.preferences['input_mode']=='hands':self.preferences['input_mode']='controllers'
+                self.disable_failed_hand_service(
+                    self.hands.result.get('error', 'Hand tracking service failed'))
                 self.revision+=1
                 self.publish()
                 self.hands.stop()

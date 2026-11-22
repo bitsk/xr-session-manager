@@ -100,12 +100,6 @@ try:
             drain_vendor_logs(data)
         controller.check()
         if not control_started and observer_status.exists() and observer_status.stat().st_size:
-            if hands.enabled and controls.preferences['hand_tracking_enabled']:
-                try: hands.start()
-                except Exception as error:
-                    hands.result.update({'pass':False,'error':repr(error)})
-                    controls.last_error=str(error)
-                    controls.preferences['hand_tracking_enabled']=False
             controls.start()
             control_started = True
         # systemd stops the dependent hand unit before the head unit. The

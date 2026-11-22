@@ -1,3 +1,9 @@
+xr-session-manager (0.3.21) unstable; urgency=medium
+
+  * Start the optional hand DSP only in an enabled hand or automatic input mode.
+
+ -- bits <bigbits@hackx.cc>  Sun, 22 Nov 2026 16:14:45 +0800
+
 xr-session-manager (0.3.20) unstable; urgency=medium
 
   * Select the configured window-system Vulkan ICD for native applications.
