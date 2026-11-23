@@ -1,3 +1,9 @@
+xr-session-manager (0.3.23) unstable; urgency=medium
+
+  * Give each Nordic session a credential-checked haptic socket.
+
+ -- bits <bigbits@hackx.cc>  Mon, 23 Nov 2026 14:25:00 +0800
+
 xr-session-manager (0.3.22) unstable; urgency=medium
 
   * Pass the application Vulkan ICD and retire the full-session game launcher.

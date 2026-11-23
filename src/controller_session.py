@@ -10,9 +10,11 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
 import stat
 import subprocess
 import time
+from common import GID, UID
 from trusted_paths import trusted_opt_path
 
 NORDIC_RESET = Path('/sys/bus/spi/devices/spi3.0/reset_asserted')
@@ -169,6 +171,7 @@ class ControllerSession:
         self.processes, self.logs = {}, []
         self.plan = None
         self.input_directory = None
+        self.haptic_path = None
         self.transport = data.get('controller_transport', {'type': 'nordic-spi'})
         self.reset_path = (Path(data.get('controller_reset') or NORDIC_RESET)
                            if self.transport['type'] == 'nordic-spi' else None)
@@ -263,7 +266,20 @@ class ControllerSession:
         else:
             raise TimeoutError('Controller SDK/relay socket readiness')
         if self.plan.get('radio_argv'):
-            self.spawn('radio', self.plan['radio_argv'])
+            radio = self.plan['radio_argv']
+            if self.transport['type'] == 'nordic-spi' and radio[0] == '/usr/bin/xr-controller-radio':
+                # Only the existing Nordic owner receives commands. Pose clients remain read-only.
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK) as haptic:
+                    haptic.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+                    haptic_path = directory / 'haptic.sock'
+                    haptic.bind(str(haptic_path))
+                    self.haptic_path = haptic_path
+                    os.chown(haptic_path, 0, GID)
+                    os.chmod(haptic_path, 0o660)
+                    self.spawn('radio', [*radio, '--haptic-fd', str(haptic.fileno()), '--haptic-uid', str(UID)],
+                               (haptic.fileno(),))
+            else:
+                self.spawn('radio', radio)
         self.result.update(started=True, input_socket=str(input_path),
                            output_socket=str(output_path), radio_started='radio' in self.processes)
         return dict(self.plan['camera_env'])
@@ -286,6 +302,11 @@ class ControllerSession:
                     self.result.setdefault('cleanup_errors', []).append('nordic_reset_not_held_after_camera_stop')
             except OSError as error:
                 self.result.setdefault('cleanup_errors', []).append('nordic_reset_readback: ' + str(error))
+        if self.haptic_path is not None:
+            try:
+                self.haptic_path.unlink(missing_ok=True)
+            except OSError as error:
+                self.result.setdefault('cleanup_errors', []).append('haptic_socket_cleanup: ' + str(error))
         for name in ('radio', 'sdk', 'relay'):
             process = self.processes.get(name)
             if process is None:
