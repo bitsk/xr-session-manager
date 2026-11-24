@@ -1,3 +1,9 @@
+xr-session-manager (0.3.24) unstable; urgency=medium
+
+  * Initialize the private MIX SteamVR seated and standing origins.
+
+ -- bits <bigbits@hackx.cc>  Tue, 24 Nov 2026 09:59:20 +0800
+
 xr-session-manager (0.3.23) unstable; urgency=medium
 
   * Give each Nordic session a credential-checked haptic socket.

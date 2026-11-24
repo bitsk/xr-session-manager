@@ -335,6 +335,19 @@ def start(seconds, gain, driver_directory=None, controller_plan=None, controller
         settings['steamvr']['doNotFadeToGrid'] = False
     settings.setdefault('power', {}).update(turnOffScreensTimeout=1800.0, pauseCompositorOnStandby=False)
     (directory / 'config/steamvr.vrsettings').write_text(json.dumps(settings, indent=2) + '\n')
+    if ROOTFS == 'a081-openkylin-3.0-arm64' and settings['steamvr'].get('forcedDriver', 'monado') == 'monado':
+        # The MIX driver publishes universe 2 in gravity-aligned raw space.
+        # Seed both origins so SteamVR can publish the seated transform used by
+        # OpenXR LOCAL and LOCAL_FLOOR. Identity keeps the existing standing
+        # origin. The room's floor height and play area require calibration.
+        origin = {'translation': [0, 0, 0], 'yaw': 0}
+        chaperone = {
+            'jsonid': 'chaperone_info',
+            'version': 5,
+            'time': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+            'universes': [{'universeID': '2', 'seated': origin, 'standing': origin}],
+        }
+        (directory / 'config/chaperone_info.vrchap').write_text(json.dumps(chaperone, indent=2) + '\n')
     paths = {'version': 1, 'jsonid': 'vrpathreg', 'runtime': [str(STEAMVR)],
              'config': [str(directory / 'config')], 'log': [str(runtime_logs)],
              'external_drivers': [driver['directory']]}
