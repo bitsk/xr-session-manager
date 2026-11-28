@@ -113,9 +113,10 @@ def validate_device(profile):
             if head.get('config_sha256') != config_hashes[head['cvp_mode']]:
                 raise ValueError('VR700 requires the exact selected tracker configuration digest')
         for key in ('config', 'calibration'):
-            if (not ordinary_path(head.get(key)) or
-                    not re.fullmatch(r'[0-9a-f]{64}', head.get(key + '_sha256', ''))):
-                raise ValueError('Head tracker XML requires an explicit path and SHA-256')
+            if not ordinary_path(head.get(key)):
+                raise ValueError('Head tracker XML requires an absolute path')
+            if model == 'vr700' and not re.fullmatch(r'[0-9a-f]{64}', head.get(key + '_sha256', '')):
+                raise ValueError('VR700 requires its private profile XML digests')
     if not ordinary_path(profile.get('steamvr_settings')):
         raise ValueError('Explicit native runtime settings file required')
     models = profile.get('controller_models_directory')

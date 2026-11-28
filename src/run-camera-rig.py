@@ -129,7 +129,9 @@ if visual and head:
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
             raise ValueError('Head XML must be a root-owned private import')
-        if hashlib.sha256(path.read_bytes()).hexdigest() != head[name + '_sha256']:
+        if info.st_size == 0:
+            raise ValueError('Empty head tracker XML: ' + name)
+        if PROFILE.get('device', {}).get('id') == 'vr700' and hashlib.sha256(path.read_bytes()).hexdigest() != head[name + '_sha256']:
             raise ValueError('Head XML differs from the selected private profile: ' + name)
 
 def camss_devices():
@@ -683,7 +685,7 @@ try:
         env.update(A081_QVR_VISUAL='qcft', A081_QVR_CVP_MODE=head['cvp_mode'] if head else 'disabled',
                    A081_QVR_CONFIG6=head['config'] if head else str(base / 'config6-cvp-disabled.xml'),
                    A081_QVR_CALIBRATION=head['calibration'] if head else str(base / 'input-config/calibration.xml'))
-        if head:
+        if PROFILE.get('device', {}).get('id') == 'vr700':
             for name in ('config', 'calibration'):
                 env['XR_HEAD_' + name.upper() + '_SHA256'] = head[name + '_sha256']
         command = ['bash', str(args.cdsp_runner), str(base), 'imu-live',

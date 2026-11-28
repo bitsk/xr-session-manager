@@ -1,3 +1,9 @@
+xr-session-manager (0.3.25) unstable; urgency=medium
+
+  * Allow MIX head tracker profiles to select local XML files without digests.
+
+ -- bits <bigbits@hackx.cc>  Sat, 28 Nov 2026 13:43:11 +0800
+
 xr-session-manager (0.3.24) unstable; urgency=medium
 
   * Initialize the private MIX SteamVR seated and standing origins.
