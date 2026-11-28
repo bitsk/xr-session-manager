@@ -1,3 +1,9 @@
+xr-session-manager (0.3.31) unstable; urgency=medium
+
+  * Forward each ready head pose without probing the empty input queue.
+
+ -- bits <bigbits@hackx.cc>  Sun, 29 Nov 2026 05:44:54 +0800
+
 xr-session-manager (0.3.30) unstable; urgency=medium
 
   * Check CDSP ownership with the existing DMA snapshot at start instead of

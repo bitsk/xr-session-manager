@@ -42,7 +42,9 @@ signal.signal(signal.SIGINT, stop)
 listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET | socket.SOCK_NONBLOCK)
 source = None
 socket_identity = None
-peers = []
+peers = ()
+wire_header = struct.pack('<3I', 0x54523841, 2, 240)
+send_flags = socket.MSG_DONTWAIT | socket.MSG_NOSIGNAL
 received = delivered = rejected = disconnected = 0
 deadline = time.monotonic() + a.seconds
 try:
@@ -65,7 +67,8 @@ try:
             source.connect(str(a.source))
             pid, uid, gid = struct.unpack('3i', source.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
             assert uid == 0
-        ready, _, _ = select.select([source, listener], [], [], .05)
+            readers = (source, listener)
+        ready, _, _ = select.select(readers, (), (), .05)
         if listener in ready:
             for _ in range(4):
                 try:
@@ -80,31 +83,30 @@ try:
                     rejected += 1
                     peer.close()
                 else:
-                    peers.append(peer)
+                    peers += (peer,)
         if source not in ready:
             continue
-        for _ in range(256):
+        # select is level-triggered. A queued successor stays readable, and a
+        # single pose does not require a second receive to discover EAGAIN.
+        try:
+            packet = source.recv(241)
+        except BlockingIOError:
+            continue
+        if not packet:
+            break
+        # One extra byte distinguishes every oversized seqpacket from a pose.
+        assert len(packet) == 240 and packet.startswith(wire_header)
+        received += 1
+        for peer in peers:
             try:
-                packet, _, flags, _ = source.recvmsg(240)
-            except BlockingIOError:
-                break
-            if not packet:
-                running = False
-                break
-            assert len(packet) == 240 and not flags & socket.MSG_TRUNC
-            assert struct.unpack_from('<3I', packet) == (0x54523841, 2, 240)
-            received += 1
-            # A blocked reader is disconnected; never queue old poses or change
-            # a timestamp/quality field to make a packet look fresh or valid.
-            for peer in peers[:]:
-                try:
-                    if peer.send(packet, socket.MSG_DONTWAIT | socket.MSG_NOSIGNAL) != 240:
-                        raise OSError('partial seqpacket')
-                    delivered += 1
-                except OSError:
-                    disconnected += 1
-                    peer.close()
-                    peers.remove(peer)
+                if peer.send(packet, send_flags) != 240:
+                    raise OSError('partial seqpacket')
+                delivered += 1
+            except OSError:
+                # Disconnect blocked readers without queuing stale poses.
+                disconnected += 1
+                peer.close()
+                peers = tuple(p for p in peers if p is not peer)
 finally:
     if source is not None:
         source.close()
