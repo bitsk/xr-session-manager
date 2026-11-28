@@ -221,6 +221,7 @@ class Controls:
             if not available:
                 self.preferences.update(passthrough_enabled=False, double_tap_enabled=False)
                 self.tap.reset()
+                self.sync_tap_subscription()
         self.publish()
 
     def apply(self, changes, reason='control-center'):
@@ -236,6 +237,7 @@ class Controls:
         if (values['passthrough_enabled'] or values['double_tap_enabled']) and not self.available_passthrough:
             raise RuntimeError('Passthrough is unavailable in this session profile')
         self.preferences = values
+        self.sync_tap_subscription()
         self.revision += 1
         self.last_error = None
         # Publish first: the runtime neutralizes input before DSP teardown.
@@ -253,7 +255,14 @@ class Controls:
         print(json.dumps(dict(event='xr_controls_changed', reason=reason, **self.snapshot())), flush=True)
         return self.snapshot()
 
-    def connect_head(self):
+    def sync_tap_subscription(self):
+        if not self.preferences['double_tap_enabled']:
+            if self.head is not None:
+                self.head.close()
+                self.head = None
+            self.retry = 0
+            self.last_imu_ns = 0
+            return
         if self.head or time.monotonic() < self.retry:
             return
         self.retry = time.monotonic() + 1
@@ -298,11 +307,13 @@ class Controls:
                 self.publish()
                 self.hands.stop()
                 self.publish()
-            self.connect_head()
+            self.sync_tap_subscription()
             readable, _, _ = select.select([self.server] + ([self.head] if self.head else []), [], [], .05)
             if self.head in readable:
                 try:
                     for _ in range(64):
+                        if self.head is None:
+                            break
                         self.head_packet()
                 except BlockingIOError:
                     pass
