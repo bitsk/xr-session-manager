@@ -9,7 +9,7 @@ from common import PROFILE
 from device_profile import require_device
 require_device(PROFILE)
 PYDEVICE
-base=$(readlink -f "${1:?Usage: run-cdsp.sh deployed-base version|init|health|imu-live [daemon] [plugin]}")
+base=$(readlink -f "${1:?Usage: run-cdsp.sh deployed-base version|init|health|imu-live [plugin]}")
 stage=${2:?Select version, init, health or imu-live}
 case "$stage" in version|init|health|imu-live) ;; *) exit 2;; esac
 if [[ "$stage" == imu-live ]]; then
@@ -18,8 +18,8 @@ if [[ "$stage" == imu-live ]]; then
     : "${XR_SEE_IMU_SOCKET:?Session-owned stock direct IMU endpoint}"
     export A081_QVR_CONFIG6 A081_QVR_CALIBRATION XR_SEE_IMU_SOCKET
 fi
-daemon=$(readlink -f "${3:-$base/hexagonrpcd-unmap}")
-plugin=$(readlink -f "${4:-$base/tools/liba081-qvr-client.so}")
+daemon=/usr/bin/xr-hexagonrpcd
+plugin=$(readlink -f "${3:-/usr/lib/aarch64-linux-gnu/xr/head-tracking/liba081-qvr-client-live-stream.so}")
 runtime=$base/stock-runtime/qcom
 [[ -x "$daemon" && -f "$plugin" && -f "$runtime/dsp/cdsp/fastrpc_shell_3" ]]
 exec 9>/run/mix-xr-stock-cdsp.lock

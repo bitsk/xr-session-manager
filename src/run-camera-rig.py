@@ -36,7 +36,6 @@ parser.add_argument('capture', type=Path)
 parser.add_argument('--timing', action='store_true', help='Use the kernel-accepted QCFT ancillary nodes')
 parser.add_argument('--visual-plugin', type=Path, help='Original QVR consumer in the private CDSP process')
 parser.add_argument('--cdsp-runner', type=Path)
-parser.add_argument('--cdsp-daemon', type=Path)
 parser.add_argument('--gate-seconds', type=float, default=2, help='Capture acceptance duration, 0 until explicit stop, or at most 300 seconds')
 parser.add_argument('--gain', type=int, choices=(16, 64), default=16)
 args = parser.parse_args()
@@ -100,10 +99,10 @@ visual = bool(args.visual_plugin)
 if controller_exposure_profile:
     assert visual and args.timing, 'Short controller exposure requires the shared visual QCFT candidate'
 assert args.gate_seconds == 0 or 0.25 <= args.gate_seconds <= 300
-assert visual == bool(args.cdsp_runner) == bool(args.cdsp_daemon)
+assert visual == bool(args.cdsp_runner)
 if visual:
     assert args.timing
-    for name in ('visual_plugin', 'cdsp_runner', 'cdsp_daemon'):
+    for name in ('visual_plugin', 'cdsp_runner'):
         path = getattr(args, name).resolve()
         assert path.is_file()
         if name == 'cdsp_runner':
@@ -688,8 +687,7 @@ try:
         if PROFILE.get('device', {}).get('id') == 'vr700':
             for name in ('config', 'calibration'):
                 env['XR_HEAD_' + name.upper() + '_SHA256'] = head[name + '_sha256']
-        command = ['bash', str(args.cdsp_runner), str(base), 'imu-live',
-                   str(args.cdsp_daemon), str(args.visual_plugin)]
+        command = ['bash', str(args.cdsp_runner), str(base), 'imu-live', str(args.visual_plugin)]
     command = ['python3', str(PROGRAMS / 'bounded_run.py'), '--log', str(out / 'capture.log'), '--', *command]
     capture = subprocess.Popen(command, env=env, pass_fds=(stop_read,), start_new_session=True)
     os.close(stop_read)

@@ -97,7 +97,6 @@ def main():
         'tracking/a081-qvr-stock-live-stream': library / 'head-tracking/a081-qvr-stock-live-stream',
         'tracking/liba081-qvr-client-live-stream.so': library / 'head-tracking/liba081-qvr-client-live-stream.so',
         'tracking/a081-tracking-observe': Path('/usr/bin/xr-head-observe'),
-        'tracking/hexagonrpcd-a081': Path('/usr/bin/xr-hexagonrpcd'),
         'controller-sdk-pose': library / 'controller/controller-sdk-pose',
         'controller-radio': Path('/usr/bin/xr-controller-radio'),
         'controller-observe': Path('/usr/bin/xr-controller-observe'),
@@ -117,7 +116,7 @@ def main():
         relative = Path(relative)
         return (relative.parts[0] == 'monado' or 'runs' in relative.parts or
                 '__pycache__' in relative.parts or relative.suffix in forbidden or
-                str(relative) in ('manifest.json', 'SHA256SUMS') or str(relative) in required)
+                str(relative) in ('manifest.json', 'SHA256SUMS', 'tracking/hexagonrpcd-a081') or str(relative) in required)
 
     def relocate(value):
         if isinstance(value, str):

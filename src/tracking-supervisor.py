@@ -88,8 +88,7 @@ try:
             '/usr/lib/aarch64-linux-gnu/xr/head-tracking/a081-qvr-stock-live-stream', '--timing',
             '--gate-seconds', str(data['seconds']), '--gain', str(data['gain_v4l2']),
             '--visual-plugin', str(head_plugin),
-            '--cdsp-runner', str(PROGRAMS / 'run-cdsp.sh'),
-            '--cdsp-daemon', str(tracking / 'hexagonrpcd-a081')],
+            '--cdsp-runner', str(PROGRAMS / 'run-cdsp.sh')],
             dict(os.environ, A081_QVR_TRACKING_SOCKET=data['raw_socket'],
                  **controller_env, **hands.environment(),
                  **producer_environment(PROFILE), **imu_env))
