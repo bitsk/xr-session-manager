@@ -1,3 +1,10 @@
+xr-session-manager (0.3.30) unstable; urgency=medium
+
+  * Check CDSP ownership with the existing DMA snapshot at start instead of
+    spawning a readlink process for every open descriptor on the system.
+
+ -- bits <bigbits@hackx.cc>  Sat, 28 Nov 2026 22:04:07 +0800
+
 xr-session-manager (0.3.29) unstable; urgency=medium
 
   * Skip the optional desktop-manager handoff on direct XR boot when the

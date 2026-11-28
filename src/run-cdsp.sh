@@ -24,13 +24,6 @@ runtime=$base/stock-runtime/qcom
 [[ -x "$daemon" && -f "$plugin" && -f "$runtime/dsp/cdsp/fastrpc_shell_3" ]]
 exec 9>/run/mix-xr-stock-cdsp.lock
 flock -n 9 || { echo 'Another XR CDSP session owns the lock' >&2; exit 1; }
-# Refuse a concurrent CDSP owner; SDSP's existing sensor daemon stays active.
-for fd in /proc/[0-9]*/fd/*; do
-    target=$(readlink "$fd" 2>/dev/null || true)
-    case "$target" in /dev/fastrpc-cdsp|/dev/fastrpc-cdsp-secure)
-        echo "CDSP already open: $fd" >&2; exit 1;;
-    esac
-done
 mkdir -p "$base/runs"
 logdir=$(mktemp -d "$base/runs/$stage-XXXXXXXX")
 export A081_QVR_OUTPUT_DIR="$logdir"
@@ -80,6 +73,11 @@ if deferred:
 print('stage=session_dma_' + phase + ' rc=' + str(result['rc']) +
       ' objects=' + str(len(buffers)) + ' bytes=' + str(result['fastrpc_bytes']) +
       ' cdsp_fds=' + str(len(fds)) + ' attempts=' + str(attempts) + (' deferred=1' if deferred else ''))
+# SDSP buffers may be live in a direct session, but CDSP must still be
+# unowned before we start its listener. Reuse the FDs from this same scan.
+if phase == 'before' and fds:
+    print('CDSP already open: ' + ', '.join(fds), file=sys.stderr)
+    raise SystemExit(1)
 raise SystemExit(0 if deferred else result['rc'])
 PY
 }
