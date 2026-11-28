@@ -1,3 +1,10 @@
+xr-session-manager (0.3.32) unstable; urgency=medium
+
+  * Wait for camera capture exit or stop on the active gate.
+  * Look up the compositor among the session cgroup members.
+
+ -- bits <bigbits@hackx.cc>  Sun, 29 Nov 2026 07:45:33 +0800
+
 xr-session-manager (0.3.31) unstable; urgency=medium
 
   * Forward each ready head pose without probing the empty input queue.

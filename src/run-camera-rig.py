@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import select
 import signal
 import stat
 import struct
@@ -73,6 +74,33 @@ class StopRequested(Exception):
 def request_stop(_signum, _frame):
     global stop_requested
     stop_requested = True
+
+def wait_for_capture(child, seconds):
+    # The child pidfd stays readable after exit. The wakeup pipe covers a
+    # stop signal delivered between checking the flag and entering select.
+    pidfd = os.pidfd_open(child.pid)
+    try:
+        wake, notify = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            old_wakeup = signal.set_wakeup_fd(notify)
+            try:
+                deadline = time.monotonic() + seconds if seconds else None
+                while not stop_requested:
+                    timeout = max(0, deadline - time.monotonic()) if deadline is not None else None
+                    ready, _, _ = select.select([pidfd, wake], [], [], timeout)
+                    if stop_requested or not ready:
+                        break
+                    if pidfd in ready:
+                        raise RuntimeError(f'capture ended with gate high: {child.wait()}')
+                    os.read(wake, 4096)
+            finally:
+                signal.set_wakeup_fd(old_wakeup)
+        finally:
+            os.close(notify)
+            os.close(wake)
+    finally:
+        os.close(pidfd)
+
 
 signal.signal(signal.SIGTERM, request_stop)
 signal.signal(signal.SIGINT, request_stop)
@@ -744,10 +772,7 @@ try:
         assert os.write(stop_write, b'G' + struct.pack('=Q', gate_after_ns)) == 9
     result['gate_barrier_passed'] = external_fsin
     result['capture_acceptance_started'] = True
-    end = time.monotonic() + args.gate_seconds
-    while not stop_requested and (args.gate_seconds == 0 or time.monotonic() < end):
-        assert capture.poll() is None, ('capture ended with gate high', capture.returncode)
-        time.sleep(.02)
+    wait_for_capture(capture, args.gate_seconds)
     result['bounded_capture_completed'] = not stop_requested
     result['requested_stop'] = stop_requested
 except StopRequested:

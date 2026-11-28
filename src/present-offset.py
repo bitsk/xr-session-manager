@@ -56,6 +56,21 @@ def send_offset(identity):
                       'offset_ms': -11, 'monotonic_ns': time.monotonic_ns()}), flush=True)
 
 
+def session_processes(cgroup):
+    root = Path('/proc')
+    for line in cgroup.splitlines():
+        if line.startswith('0::/'):
+            relative = Path(line[3:]).relative_to('/')
+            if '..' not in relative.parts:
+                try:
+                    members = (Path('/sys/fs/cgroup') / relative / 'cgroup.procs').read_text()
+                    return (root / pid for pid in set(members.split()))
+                except OSError:
+                    pass
+    # A restricted or non-unified mount may not expose the membership file.
+    return root.glob('[0-9]*')
+
+
 def main():
     data = current()
     state = Path(data['directory'])
@@ -64,10 +79,10 @@ def main():
     next_send = 0
     while not (state / 'native-stop-requested').exists():
         identities = []
-        for proc in Path('/proc').glob('[0-9]*'):
+        for proc in session_processes(cgroup):
             try:
-                if (proc.stat().st_uid == os.getuid() and
-                        (proc / 'comm').read_text().strip() == 'vrcompositor' and
+                if ((proc / 'comm').read_text().strip() == 'vrcompositor' and
+                        proc.stat().st_uid == os.getuid() and
                         (proc / 'cgroup').read_text() == cgroup):
                     start = (proc / 'stat').read_text().rsplit(')', 1)[1].split()[19]
                     identities.append((int(proc.name), start))
