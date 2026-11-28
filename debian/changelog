@@ -1,3 +1,10 @@
+xr-session-manager (0.3.29) unstable; urgency=medium
+
+  * Skip the optional desktop-manager handoff on direct XR boot when the
+    graphical user bus or service is absent.
+
+ -- bits <bigbits@hackx.cc>  Sat, 28 Nov 2026 21:59:34 +0800
+
 xr-session-manager (0.3.28) unstable; urgency=medium
 
   * Run the packaged CDSP listener so the parent receives the plugin status

@@ -33,12 +33,12 @@ def user_systemctl(*arguments):
 def pause_ukui_manager(data, save):
     # Without the 2D compositor, the UKUI manager repeatedly introspects its
     # missing settings service. Leave on-demand D-Bus activation available.
-    if USER_UNIT != 'kylin-wlcom.service':
+    if USER_UNIT != 'kylin-wlcom.service' or not Path(f'/run/user/{UID}/bus').is_socket():
         return
     status = subprocess.run(user_systemctl('is-active', '--quiet', UKUI_MANAGER), timeout=10)
-    if status.returncode in (3, 4):
+    if status.returncode:
+        # Direct XR boot can precede the user manager or its session bus.
         return
-    status.check_returncode()
     data['restore_ukui_manager'] = True
     save(data)
     subprocess.run(user_systemctl('stop', UKUI_MANAGER), check=True, timeout=25)
