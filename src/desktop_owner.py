@@ -19,6 +19,7 @@ OWNER_ENV = PROFILE.get('desktop_owner', {}).get('environment',
     {'HOME': str(SESSION_HOME), 'XDG_VTNR': '7', 'MIX_STEAMOS_DESKTOP_MODE': 'steam'})
 EXECUTABLE = PROFILE.get('desktop_owner', {}).get('executable', ARGV[0])
 USER_UNIT = PROFILE.get('desktop_owner', {}).get('user_unit')
+UKUI_MANAGER = 'ukui-session-service-manager.service'
 USER_CGROUP = ('/user.slice/user-' + str(UID) + '.slice/user@' + str(UID) +
                '.service/session.slice/' + USER_UNIT) if USER_UNIT else None
 
@@ -27,6 +28,20 @@ def user_systemctl(*arguments):
     return ['runuser', '-u', USER, '--', 'env', 'XDG_RUNTIME_DIR=/run/user/' + str(UID),
             'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/' + str(UID) + '/bus',
             'systemctl', '--user', *arguments]
+
+
+def pause_ukui_manager(data, save):
+    # Without the 2D compositor, the UKUI manager repeatedly introspects its
+    # missing settings service. Leave on-demand D-Bus activation available.
+    if USER_UNIT != 'kylin-wlcom.service':
+        return
+    status = subprocess.run(user_systemctl('is-active', '--quiet', UKUI_MANAGER), timeout=10)
+    if status.returncode in (3, 4):
+        return
+    status.check_returncode()
+    data['restore_ukui_manager'] = True
+    save(data)
+    subprocess.run(user_systemctl('stop', UKUI_MANAGER), check=True, timeout=25)
 
 
 def verify_user_unit(record):
@@ -164,7 +179,7 @@ def stop_desktop():
     return result
 
 
-def restore_desktop():
+def restore_desktop(restore_ukui_manager=False):
     subprocess.run(['systemctl', 'start', UNIT], check=True, timeout=20)
     deadline, stable_since = time.monotonic() + 10, None
     pending_owner = None
@@ -191,6 +206,8 @@ def restore_desktop():
                     continue
             stable_since = stable_since or time.monotonic()
             if time.monotonic() - stable_since >= 2:
+                if restore_ukui_manager:
+                    subprocess.run(user_systemctl('start', UKUI_MANAGER), check=True, timeout=25)
                 return {'desktop_restore_active_seconds': 2,
                         'desktop_owner': current_owners[0]}
         else:

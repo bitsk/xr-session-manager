@@ -19,7 +19,7 @@ from vendor_logs import drain as drain_vendor_logs
 import pwd
 from device_profile import require_device
 from controller_session import read_plan
-from desktop_owner import stop_desktop, restore_desktop
+from desktop_owner import pause_ukui_manager, stop_desktop, restore_desktop
 from sensor_consumers import pause as pause_sensor_consumers, restore as restore_sensor_consumers
 from common import PROGRAMS
 from common import (CURRENT, DESKTOP, PREFIX, UNIT, VIEWER, TRACKING_UNIT, current, selected_driver,
@@ -129,7 +129,7 @@ def cleanup(trial):
                                     text=True).stdout.strip() == 'stopping'
     if not shutting_down:
         try:
-            data.update(restore_desktop())
+            data.update(restore_desktop(data.get('restore_ukui_manager', False)))
         except Exception as error:
             errors.append('desktop_restore: ' + repr(error))
         if VIEWER and (data.get('viewer_restore', False) or data['viewer_before']) and subprocess.run(
@@ -379,6 +379,7 @@ def start(seconds, gain, driver_directory=None, controller_plan=None, controller
     try:
         data.update(stop_desktop())
         save(data)
+        pause_ukui_manager(data, save)
         pause_sensor_consumers(data, save, PROFILE.get('sensor_consumers', []), data['sdsp_listener'])
         runpy.run_path(str(UTILITIES / 'cleanup'))['snapshot'](trial, 'desktop-first-exit')
         deadline = time.monotonic() + 5
