@@ -97,6 +97,8 @@ def cleanup(trial):
             skipped.append('native_scene_not_started')
         elif data['scene_stop'].get('exit') != 0:
             runtime_errors.append('native_scene_exit')
+    elif SCENE['mode'] == 'command' and (Path(data['directory']) / 'scene-started.json').exists():
+        runtime_errors.append('native_scene_result_missing')
     try:
         snapshot = runpy.run_path(str(UTILITIES / 'cleanup'))['snapshot']
         data['first_exit'] = str(snapshot(trial, 'first-exit'))

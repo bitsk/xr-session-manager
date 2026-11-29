@@ -40,8 +40,10 @@ def stop_native_scene():
         scene.wait(timeout=50)
     except subprocess.TimeoutExpired:
         raise RuntimeError('Owned native scene did not finish its GPU/component cleanup')
-    result.write_text(json.dumps({'exit': scene.returncode, 'terminated_before_runtime': True,
+    temporary = result.with_suffix('.tmp')
+    temporary.write_text(json.dumps({'exit': scene.returncode, 'terminated_before_runtime': True,
         'completed_monotonic_ns': time.monotonic_ns()}) + '\n')
+    temporary.replace(result)
 
 
 def report_exception(kind, value, tb):
@@ -50,6 +52,11 @@ def report_exception(kind, value, tb):
     observer = globals().get('scene_return')
     if observer is not None:
         observer.close()
+    # Preserve the actual child result if it has already exited. The root
+    # stop can start after this exception handler and cannot wait on our Popen.
+    scene = globals().get('children', {}).get('scene')
+    if scene is not None and scene.poll() is not None:
+        stop_native_scene()
     if (state / 'native-stop-requested').exists():
         stop_native_scene()
         # Keep Gamescope's primary child alive while the explicit root stop
