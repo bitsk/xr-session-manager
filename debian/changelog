@@ -1,7 +1,7 @@
-xr-session-manager (0.3.37) unstable; urgency=medium
+xr-session-manager (0.3.38) unstable; urgency=medium
 
   * Start the shared CDSP root listener before loading controller models.
-  * Bound exit and CDSP debugfs snapshots so graphics teardown can finish.
+  * Bound optional exit snapshots and check process-held FastRPC references.
 
  -- bits <bigbits@hackx.cc>  Mon, 30 Nov 2026 15:35:09 +0800
 

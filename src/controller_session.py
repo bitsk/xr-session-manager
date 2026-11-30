@@ -61,53 +61,41 @@ def prepare_sdk_mountpoints(plan):
     return result
 
 
-def fastrpc_snapshot(directory, phase='after'):
-    """Global DMA/CDSP-FD check before acquisition or after all owners exit."""
+def fastrpc_snapshot(directory, phase='after', deferred=False):
+    """Check process-held FastRPC references without taking global DMA locks.
+
+    Kernel-only buffer reclamation is outside this check. The global debugfs
+    exporter walk can deadlock against graphics reservation locks.
+    """
     if phase not in ('before', 'after'):
         raise ValueError('Unexpected FastRPC snapshot phase')
-    directory = Path(directory)
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + (3 if not deferred else 0)
     attempts = 0
     while True:
         attempts += 1
-        # debugfs takes the global dma-buf list lock before reservation locks.
-        # A renderer closing buffers can take them in the opposite order.
-        # Keep this optional reader in a killable child so it cannot pin
-        # graphics teardown or the hardware owner indefinitely.
-        try:
-            raw = subprocess.run(['/bin/cat', '/sys/kernel/debug/dma_buf/bufinfo'],
-                                 capture_output=True, text=True, check=True, timeout=1).stdout
-        except subprocess.TimeoutExpired:
-            if time.monotonic() >= deadline:
-                raise RuntimeError('DMA exporter report remained busy; reclamation is unverified')
-            continue
-        (directory / ('dma-' + phase + '.txt')).write_text(raw)
-        if 'exp_name' not in raw or not re.search(r'^Total \d+ objects, \d+ bytes$', raw, re.M):
-            raise RuntimeError('Unknown DMA exporter report; cannot verify reclamation')
-        buffers = []
-        for line in raw.splitlines():
-            fields = line.split()
-            if len(fields) >= 6 and fields[4] == 'fastrpc':
-                buffers.append({'bytes': int(fields[0], 10), 'inode': int(fields[5], 10)})
-        fds = []
+        buffers, fds = {}, []
         for fd in Path('/proc').glob('[0-9]*/fd/*'):
             try:
-                if str(fd.readlink()) in ('/dev/fastrpc-cdsp', '/dev/fastrpc-cdsp-secure'):
+                target = str(fd.readlink())
+                if target in ('/dev/fastrpc-cdsp', '/dev/fastrpc-cdsp-secure'):
                     fds.append(str(fd))
-            except FileNotFoundError:
-                pass
+                info = fd.parent.parent / 'fdinfo' / fd.name
+                fields = dict(line.split(':', 1) for line in info.read_text().splitlines() if ':' in line)
+                if fields.get('exp_name', '').strip() == 'fastrpc':
+                    inode = int(fields['ino'].strip())
+                    buffers[inode] = {'inode': inode, 'bytes': int(fields['size'].strip())}
+            except (FileNotFoundError, ProcessLookupError):
+                continue
         ok = not buffers and not fds
-        if attempts == 1:
-            (directory / ('dma-' + phase + '-first.txt')).write_text(raw)
-            (directory / ('dma-' + phase + '-first.json')).write_text(json.dumps(
-                {'fastrpc_buffers': buffers, 'cdsp_fds': fds, 'zero': ok}, indent=2) + '\n')
-        if ok or time.monotonic() >= deadline:
+        if ok or deferred or time.monotonic() >= deadline:
             break
-        time.sleep(0.1)
-    result = {'phase': phase, 'rc': 0 if ok else 1, 'fastrpc_objects': len(buffers),
-              'fastrpc_bytes': sum(b['bytes'] for b in buffers), 'buffers': buffers,
-              'open_cdsp_fds': fds, 'attempts': attempts}
-    (directory / ('dma-' + phase + '.json')).write_text(json.dumps(result, indent=2) + '\n')
+        time.sleep(.1)
+    result = {'phase': phase, 'rc': 0 if ok or deferred else 1,
+              'scope': 'process-held-fds', 'global_kernel_reclamation_verified': False,
+              'fastrpc_objects': len(buffers), 'fastrpc_bytes': sum(b['bytes'] for b in buffers.values()),
+              'buffers': list(buffers.values()), 'open_cdsp_fds': fds,
+              'attempts': attempts, 'deferred': deferred}
+    (Path(directory) / ('dma-' + phase + '.json')).write_text(json.dumps(result, indent=2) + '\n')
     return result
 
 

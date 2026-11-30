@@ -37,55 +37,18 @@ export A081_QVR_OUTPUT_DIR="$logdir"
 # Keep the raw exporter list as well as parsed results. Refuse a dirty starting
 # point: it cannot prove ownership/reclamation of this bounded session.
 dma_snapshot() {
-    python3 - "$logdir" "$1" "${2:-0}" <<'PY'
-import json, os, re, subprocess, sys, time
-from pathlib import Path
-
-directory, phase = Path(sys.argv[1]), sys.argv[2]
-deferred = sys.argv[3] == '1'
-deadline = time.monotonic() + (3 if phase == 'after' and not deferred else 0)
-attempts = 0
-while True:
-    attempts += 1
-    raw = subprocess.run(['/bin/cat', '/sys/kernel/debug/dma_buf/bufinfo'],
-                         capture_output=True, text=True, check=True, timeout=1).stdout
-    (directory / ('dma-' + phase + '.txt')).write_text(raw)
-    if 'exp_name' not in raw or not re.search(r'^Total \d+ objects, \d+ bytes$', raw, re.M):
-        raise RuntimeError('Unknown DMA exporter report; cannot verify reclamation')
-    buffers = []
-    for line in raw.splitlines():
-        fields = line.split()
-        if len(fields) >= 6 and fields[4] == 'fastrpc':
-            buffers.append({'bytes': int(fields[0], 10), 'inode': int(fields[5], 10)})
-    fds = []
-    for fd in Path('/proc').glob('[0-9]*/fd/*'):
-        try:
-            if str(fd.readlink()) in ('/dev/fastrpc-cdsp', '/dev/fastrpc-cdsp-secure'):
-                fds.append(str(fd))
-        except FileNotFoundError:
-            pass
-    ok = not buffers and not fds
-    if attempts == 1:
-        (directory / ('dma-' + phase + '-first.txt')).write_text(raw)
-        (directory / ('dma-' + phase + '-first.json')).write_text(json.dumps({'fastrpc_buffers': buffers, 'cdsp_fds': fds, 'zero': ok}, indent=2) + '\n')
-    if ok or time.monotonic() >= deadline:
-        break
-    time.sleep(0.1)
-result = {'phase': phase, 'rc': 0 if ok else 1, 'fastrpc_objects': len(buffers),
-          'fastrpc_bytes': sum(b['bytes'] for b in buffers), 'buffers': buffers,
-          'open_cdsp_fds': fds, 'attempts': attempts}
-if deferred:
-    result['deferred_to_tracking_supervisor'] = True
-(directory / ('dma-' + phase + '.json')).write_text(json.dumps(result, indent=2) + '\n')
+    python3 - "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" "$logdir" "$1" "${2:-0}" <<'PY'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from controller_session import fastrpc_snapshot
+phase, deferred = sys.argv[3], sys.argv[4] == '1'
+result = fastrpc_snapshot(sys.argv[2], phase, deferred)
 print('stage=session_dma_' + phase + ' rc=' + str(result['rc']) +
-      ' objects=' + str(len(buffers)) + ' bytes=' + str(result['fastrpc_bytes']) +
-      ' cdsp_fds=' + str(len(fds)) + ' attempts=' + str(attempts) + (' deferred=1' if deferred else ''))
-# SDSP buffers may be live in a direct session, but CDSP must still be
-# unowned before we start its listener. Reuse the FDs from this same scan.
-if phase == 'before' and fds and not os.environ.get('XR_CDSP_ROOT_PID'):
-    print('CDSP already open: ' + ', '.join(fds), file=sys.stderr)
-    raise SystemExit(1)
-raise SystemExit(0 if deferred else result['rc'])
+      ' scope=' + result['scope'] + ' fastrpc_objects=' + str(result['fastrpc_objects']) +
+      ' cdsp_fds=' + str(len(result['open_cdsp_fds'])) + (' deferred=1' if deferred else ''))
+if phase == 'before' and result['open_cdsp_fds'] and not os.environ.get('XR_CDSP_ROOT_PID'):
+    raise SystemExit('CDSP already owned before head client startup')
+raise SystemExit(result['rc'])
 PY
 }
 # In the direct session the supervisor already checked global zero before
