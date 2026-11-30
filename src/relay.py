@@ -11,7 +11,7 @@ import socket
 import stat
 import struct
 import time
-from common import USER, UID, GID, ROOTFS, PROFILE
+from common import USER, UID, GID, ROOTFS, PROFILE, current
 from device_profile import require_device
 
 p = argparse.ArgumentParser(description=__doc__)
@@ -25,7 +25,9 @@ account = pwd.getpwnam(USER)
 assert (account.pw_uid, account.pw_gid) == (UID, GID)
 assert a.source.is_absolute() and a.output.is_absolute()
 assert len(str(a.source)) < 108 and len(str(a.output)) < 108
-assert a.output.parent.parent == Path('/run') and a.output.parent.name.startswith(('a081-qvr-pose-', 'xr-vr700-qvr-pose-'))
+state = current()
+assert a.source == Path(state['raw_socket']) and a.output == Path(state['public_socket'])
+assert a.output.is_relative_to('/run')
 directory = a.output.parent
 directory.mkdir(mode=0o750)
 os.chown(directory, 0, account.pw_gid)
