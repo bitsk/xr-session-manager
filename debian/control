@@ -10,7 +10,7 @@ Vcs-Browser: https://github.com/bitsk/xr-session-manager
 
 Package: xr-session-manager
 Architecture: all
-Depends: ${misc:Depends}, python3, python3-gpiod (>= 2.0), util-linux, procps, xr-device-tools (>= 0.1.13), xr-hexagonrpc-daemon (>= 0.5.8), xr-head-tracking (>= 0.1.12), xr-head-tracking-tools (>= 0.1.10)
+Depends: ${misc:Depends}, python3, python3-gpiod (>= 2.0), util-linux, procps, xr-device-tools (>= 0.1.31), xr-hexagonrpc-daemon (>= 0.5.8), xr-head-tracking (>= 0.1.33), xr-head-tracking-tools (>= 0.1.10)
 Description: XR session supervision and lifecycle tools
  Independently maintained XR component for openKylin integration.
 

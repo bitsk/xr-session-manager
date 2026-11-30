@@ -142,3 +142,10 @@ this path does not generate or retain alternative sensor packages.
 The active profile supplies the system Vulkan ICD to the native scene. The
 scene owner handles immersive app launch and return within the selected
 runtime. The system service continues running the compositor and tracking.
+
+The shared three-phase camera schedule takes `A081_CONTROLLER_PATTERN_SHORT_LINES`
+and `A081_CONTROLLER_PATTERN_SHORT_GAIN` from the controller plan (defaults: 2 and 32).
+The camera owner applies them and checks the actual QCFT controls. Explicit raw
+diagnostics retain one `phaseN-reference` frame group per phase even before the
+controller SDK locks. These references are marked as not submitted to the SDK;
+control readback alone does not validate physical lamp/exposure alignment.

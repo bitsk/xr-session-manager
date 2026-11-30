@@ -1,3 +1,9 @@
+xr-session-manager (0.3.40) unstable; urgency=medium
+
+  * Require packages that consume the selected short exposure settings.
+
+ -- bits <bigbits@hackx.cc>  Mon, 30 Nov 2026 16:50:38 +0800
+
 xr-session-manager (0.3.39) unstable; urgency=medium
 
   * Pass selected short exposure controls to the shared camera owner.
