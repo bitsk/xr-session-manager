@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Continuous native VR UI. Root owns lifecycle; graphics use the configured user."""
-from common import diagnostic_recording
+from common import diagnostic_recording, apply_controller_pose_environment
 import argparse
 from contextlib import nullcontext
 from datetime import datetime, timezone
@@ -341,10 +341,35 @@ InaccessiblePaths={STEAMVR}/drivers/cv/bin/linuxarm64/libArcturusPerception.so
     run('systemctl', 'daemon-reload')
 
 
+def controller_tracking_fields(profile, plan_path, seconds, pose_socket=None):
+    transport = profile.get('controller_transport', {'type': 'nordic-spi'})
+    fields = {'controller_transport': transport,
+              'controller_reset': (profile.get('device', {}).get('camera_rig', {}).get(
+                  'nordic_device', '/sys/bus/spi/devices/spi3.0') + '/reset_asserted'
+                  if transport['type'] == 'nordic-spi' else None)}
+    if not plan_path:
+        if pose_socket:
+            raise ValueError('Controller socket requires the owned SDK lifecycle plan')
+        return fields
+    plan = read_plan(plan_path, seconds)
+    if plan.get('transport', {'type': 'nordic-spi'}) != transport:
+        raise ValueError('Controller plan transport disagrees with the device profile')
+    prefix = 'xr-vr700' if profile.get('device', {}).get('id') == 'vr700' else 'a081'
+    if pose_socket is None:
+        pose_socket = f'/run/{prefix}-controller-pose-{uuid.uuid4().hex[:8]}/tracking.sock'
+    elif not re.fullmatch(r'/run/(?:a081|xr-vr700)-controller-pose-[A-Za-z0-9_-]+/tracking.sock', pose_socket):
+        raise ValueError('Unexpected controller pose socket')
+    if os.path.lexists(Path(pose_socket).parent):
+        raise ValueError('Controller pose endpoint already has an owner: ' + pose_socket)
+    fields.update(controller_plan=str(plan_path), controller_plan_data=plan, controller_pose_socket=pose_socket)
+    return fields
+
+
 def prepare_native_tracking(gain):
     """Prepare one shared tracker using the selected hardware profile."""
     if active(TRACKING_UNIT):
         raise RuntimeError('A tracking owner already exists')
+    controllers = controller_tracking_fields(PROFILE, PROFILE.get('controller_plan'), 0)
     trial = 'vr-shell-' + uuid.uuid4().hex
     CURRENT.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     raw = CURRENT.parent / (trial + '-tracking')
@@ -361,6 +386,7 @@ def prepare_native_tracking(gain):
         'public_socket': str(endpoint),
         'producer_done': str(CURRENT.parent / (trial + '-producer-done')),
         'tracking_result': str(raw / 'tracking-result.json'),
+        **controllers,
         'sdsp_listener': PROFILE['sdsp_listener'],
         'diagnostic_recording': diagnostic_recording(),
     }
@@ -418,13 +444,7 @@ def start(seconds, gain, driver_directory=None, controller_plan=None, controller
     if len(cards) != 1:
         raise RuntimeError('Expected exactly one connected panel KMS card')
     trial = 'vr-shell-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:6]
-    plan = read_plan(controller_plan, seconds) if controller_plan else None
-    if plan and plan.get('transport', {'type': 'nordic-spi'}) != PROFILE.get('controller_transport', {'type': 'nordic-spi'}):
-        raise ValueError('Controller plan transport disagrees with the device profile')
-    if controller_pose_socket and not re.fullmatch(r'/run/(?:a081|xr-vr700)-controller-pose-[A-Za-z0-9_-]+/tracking.sock', controller_pose_socket):
-        raise ValueError('Unexpected controller pose socket')
-    if controller_pose_socket and not controller_plan:
-        raise ValueError('Controller socket requires the owned SDK lifecycle plan')
+    controllers = controller_tracking_fields(PROFILE, controller_plan, seconds, controller_pose_socket)
     if head_public_socket and not re.fullmatch(r'/run/(?:a081|xr-vr700)-qvr-pose-[A-Za-z0-9_-]+/tracking.sock', head_public_socket):
         raise ValueError('Unexpected HMD public socket')
     driver = selected_driver(driver_directory)
@@ -437,9 +457,7 @@ def start(seconds, gain, driver_directory=None, controller_plan=None, controller
             'scene_mode': SCENE['mode'],
             'profile': ({'path': PROFILE['_path'], 'id': PROFILE['id']} if PROFILE else None),
             'sdsp_listener': PROFILE['sdsp_listener'],
-            'controller_transport': PROFILE.get('controller_transport', {'type': 'nordic-spi'}),
-            'controller_reset': (PROFILE.get('device', {}).get('camera_rig', {}).get('nordic_device', '/sys/bus/spi/devices/spi3.0') + '/reset_asserted'
-                                 if PROFILE.get('controller_transport', {}).get('type', 'nordic-spi') == 'nordic-spi' else None),
+            **controllers,
             'cleanup_complete': False, 'tracking_start_requested': False}
     endpoint_prefix = 'xr-vr700' if PROFILE.get('device', {}).get('id') == 'vr700' else 'a081'
     raw = PREFIX / 'tracking/runs' / trial
@@ -450,12 +468,8 @@ def start(seconds, gain, driver_directory=None, controller_plan=None, controller
                 producer_done=str(done), tracking_result=str(raw / 'tracking-result.json'))
     if head_public_socket:
         data['public_socket'] = head_public_socket
-    if controller_plan:
-        data.update(controller_plan=str(controller_plan), controller_plan_data=plan,
-                    controller_pose_socket=controller_pose_socket or '/run/' + endpoint_prefix + '-controller-pose-' + uuid.uuid4().hex[:8] + '/tracking.sock')
-    for name in ('public_socket', 'controller_pose_socket'):
-        if name in data and Path(data[name]).parent.exists():
-            raise ValueError('Choose a new private socket directory: ' + data[name])
+    if Path(data['public_socket']).parent.exists():
+        raise ValueError('Choose a new private socket directory: ' + data['public_socket'])
     # Build only this new private trial; the existing SteamVR registry and
     # tested IIO settings remain untouched.
     directory.mkdir(parents=True, mode=0o700)

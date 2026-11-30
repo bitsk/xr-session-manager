@@ -6,9 +6,11 @@ The caller provides an explicit plan selecting its actual SDK launcher and
 optional Nordic feeder. This module never opens cameras or radio itself.
 """
 import json
+import fcntl
 import os
 from pathlib import Path
 import re
+import select
 import signal
 import socket
 import stat
@@ -22,7 +24,7 @@ NORDIC_RESET = Path('/sys/bus/spi/devices/spi3.0/reset_asserted')
 
 def trusted_file(path):
     selected = Path(path)
-    launcher = Path(__file__).resolve().parent / 'run-sdk-worker.sh'
+    launcher = Path('/usr/lib/xr/session-manager/run-sdk-worker.sh')
     if selected in (launcher, Path('/usr/bin/xr-controller-radio'), Path('/usr/bin/xr-controller-uart'), Path('/usr/bin/xr-nordic-stream')):
         info = selected.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
@@ -59,43 +61,41 @@ def prepare_sdk_mountpoints(plan):
     return result
 
 
-def fastrpc_snapshot(directory, phase='after'):
-    """Global DMA/CDSP-FD check before acquisition or after all owners exit."""
+def fastrpc_snapshot(directory, phase='after', deferred=False):
+    """Check process-held FastRPC references without taking global DMA locks.
+
+    Kernel-only buffer reclamation is outside this check. The global debugfs
+    exporter walk can deadlock against graphics reservation locks.
+    """
     if phase not in ('before', 'after'):
         raise ValueError('Unexpected FastRPC snapshot phase')
-    directory = Path(directory)
-    deadline = time.monotonic() + (3 if phase == 'after' else 0)
+    deadline = time.monotonic() + (3 if not deferred else 0)
     attempts = 0
     while True:
         attempts += 1
-        raw = Path('/sys/kernel/debug/dma_buf/bufinfo').read_text()
-        (directory / ('dma-' + phase + '.txt')).write_text(raw)
-        if 'exp_name' not in raw or not re.search(r'^Total \d+ objects, \d+ bytes$', raw, re.M):
-            raise RuntimeError('Unknown DMA exporter report; cannot verify reclamation')
-        buffers = []
-        for line in raw.splitlines():
-            fields = line.split()
-            if len(fields) >= 6 and fields[4] == 'fastrpc':
-                buffers.append({'bytes': int(fields[0], 10), 'inode': int(fields[5], 10)})
-        fds = []
+        buffers, fds = {}, []
         for fd in Path('/proc').glob('[0-9]*/fd/*'):
             try:
-                if str(fd.readlink()) in ('/dev/fastrpc-cdsp', '/dev/fastrpc-cdsp-secure'):
+                target = str(fd.readlink())
+                if target in ('/dev/fastrpc-cdsp', '/dev/fastrpc-cdsp-secure'):
                     fds.append(str(fd))
-            except FileNotFoundError:
-                pass
+                info = fd.parent.parent / 'fdinfo' / fd.name
+                fields = dict(line.split(':', 1) for line in info.read_text().splitlines() if ':' in line)
+                if fields.get('exp_name', '').strip() == 'fastrpc':
+                    inode = int(fields['ino'].strip())
+                    buffers[inode] = {'inode': inode, 'bytes': int(fields['size'].strip())}
+            except (FileNotFoundError, ProcessLookupError):
+                continue
         ok = not buffers and not fds
-        if attempts == 1:
-            (directory / ('dma-' + phase + '-first.txt')).write_text(raw)
-            (directory / ('dma-' + phase + '-first.json')).write_text(json.dumps(
-                {'fastrpc_buffers': buffers, 'cdsp_fds': fds, 'zero': ok}, indent=2) + '\n')
-        if ok or time.monotonic() >= deadline:
+        if ok or deferred or time.monotonic() >= deadline:
             break
-        time.sleep(0.1)
-    result = {'phase': phase, 'rc': 0 if ok else 1, 'fastrpc_objects': len(buffers),
-              'fastrpc_bytes': sum(b['bytes'] for b in buffers), 'buffers': buffers,
-              'open_cdsp_fds': fds, 'attempts': attempts}
-    (directory / ('dma-' + phase + '.json')).write_text(json.dumps(result, indent=2) + '\n')
+        time.sleep(.1)
+    result = {'phase': phase, 'rc': 0 if ok or deferred else 1,
+              'scope': 'process-held-fds', 'global_kernel_reclamation_verified': False,
+              'fastrpc_objects': len(buffers), 'fastrpc_bytes': sum(b['bytes'] for b in buffers.values()),
+              'buffers': list(buffers.values()), 'open_cdsp_fds': fds,
+              'attempts': attempts, 'deferred': deferred}
+    (Path(directory) / ('dma-' + phase + '.json')).write_text(json.dumps(result, indent=2) + '\n')
     return result
 
 
@@ -172,6 +172,7 @@ class ControllerSession:
         self.plan = None
         self.input_directory = None
         self.haptic_path = None
+        self.cdsp_lock = None
         self.transport = data.get('controller_transport', {'type': 'nordic-spi'})
         self.reset_path = (Path(data.get('controller_reset') or NORDIC_RESET)
                            if self.transport['type'] == 'nordic-spi' else None)
@@ -211,6 +212,38 @@ class ControllerSession:
         if self.plan.get('transport', {'type': 'nordic-spi'}) != self.transport:
             raise ValueError('Controller plan transport disagrees with the session profile')
         self.result['sdk_mountpoints'] = prepare_sdk_mountpoints(self.plan)
+        shared_cdsp = self.plan['camera_env'].get('A081_CONTROLLER_SHARED_CDSP') == '1'
+        if shared_cdsp:
+            # The SDK factory loads SNPE before the camera/head client starts.
+            # Its root-PD file service must already answer firmware lookups.
+            argv = self.plan['producer_argv']
+            if argv.count('--cdsp-runtime') != 1:
+                raise ValueError('Shared CDSP requires one explicit runtime')
+            runtime = trusted_file(argv[argv.index('--cdsp-runtime') + 1])
+            if runtime != Path(self.prefix / 'tracking/stock-runtime/qcom'):
+                raise ValueError('Head and controller must share the same CDSP assets')
+            self.cdsp_lock = open('/run/mix-xr-stock-cdsp.lock', 'w')
+            fcntl.flock(self.cdsp_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            ready_read, ready_write = os.pipe2(os.O_CLOEXEC)
+            try:
+                root = self.spawn('cdsp-root', ['/usr/bin/xr-hexagonrpcd',
+                    '-f', '/dev/fastrpc-cdsp', '-d', 'cdsp', '-R', str(runtime),
+                    '-n', str(ready_write)], (ready_write,))
+                os.close(ready_write)
+                ready_write = -1
+                deadline = time.monotonic() + 10
+                while root.poll() is None and time.monotonic() < deadline:
+                    if select.select([ready_read], [], [], .1)[0]:
+                        if os.read(ready_read, 1) == b'R':
+                            break
+                        raise RuntimeError('CDSP root listener closed before readiness')
+                else:
+                    raise RuntimeError('CDSP root listener did not become ready')
+                self.result['cdsp_root_ready'] = True
+            finally:
+                os.close(ready_read)
+                if ready_write >= 0:
+                    os.close(ready_write)
         # The camera owner releases reset only after camera-active/HWGP1 are
         # high. Radio may open its transport now and wait for the real DRDY.
         if self.reset_path is not None:
@@ -244,11 +277,7 @@ class ControllerSession:
             self.spawn('sdk', argv, (write_fd,))
         finally:
             os.close(read_fd); os.close(write_fd)
-        # In a failed VR700 run, readiness appeared 17.4 seconds after startup,
-        # only after a DSP watchdog/restart. This does not establish healthy
-        # initialization or what caused the watchdog. The unverified 45-second
-        # candidate separates readiness observation from the earlier supervisor
-        # timeout; live process/socket checks still apply.
+        # Require both real endpoints within the bounded SDK startup window.
         deadline = time.monotonic() + 45
         input_path = Path(self.plan['input_socket'])
         output_path = Path(self.data['controller_pose_socket'])
@@ -280,9 +309,14 @@ class ControllerSession:
                                (haptic.fileno(),))
             else:
                 self.spawn('radio', radio)
+        # The root tracker publishes readiness after its SDK socket, listening relay and radio exist.
+        (Path(self.data['raw']) / 'controller-ready').touch(mode=0o600, exist_ok=False)
         self.result.update(started=True, input_socket=str(input_path),
                            output_socket=str(output_path), radio_started='radio' in self.processes)
-        return dict(self.plan['camera_env'])
+        environment = dict(self.plan['camera_env'])
+        if shared_cdsp:
+            environment['XR_CDSP_ROOT_PID'] = str(self.processes['cdsp-root'].pid)
+        return environment
 
     def check(self):
         if not self.plan:
@@ -294,6 +328,8 @@ class ControllerSession:
     def stop(self):
         # The caller first stops the shared camera/QVR producer. Only then
         # stop Nordic, close SDK input, and drain its packet output to EOF.
+        if self.plan:
+            (Path(self.data['raw']) / 'controller-ready').unlink(missing_ok=True)
         if self.plan and self.reset_path is not None:
             try:
                 held = self.reset_path.read_text().strip() == '1'
@@ -307,7 +343,7 @@ class ControllerSession:
                 self.haptic_path.unlink(missing_ok=True)
             except OSError as error:
                 self.result.setdefault('cleanup_errors', []).append('haptic_socket_cleanup: ' + str(error))
-        for name in ('radio', 'sdk', 'relay'):
+        for name in ('radio', 'sdk', 'relay', 'cdsp-root'):
             process = self.processes.get(name)
             if process is None:
                 continue
@@ -324,6 +360,9 @@ class ControllerSession:
                 self.signal_group(name, signal.SIGKILL)
                 process.wait(timeout=3)
             self.result[name + '_exit'] = process.returncode
+        if self.cdsp_lock is not None:
+            self.cdsp_lock.close()
+            self.cdsp_lock = None
         if self.plan and self.plan['camera_env'].get('A081_CONTROLLER_SHARED_CDSP') == '1':
             try:
                 final_cdsp = fastrpc_snapshot(self.data['raw'])
@@ -350,7 +389,8 @@ class ControllerSession:
         self.result['cleanup_pass'] = (not self.result.get('cleanup_errors') and
             all(process.poll() is not None for process in self.processes.values()))
         self.result['pass'] = (not self.plan or (self.result['started'] and not self.result.get('cleanup_errors') and
-            all(self.result.get(name + '_exit') == 0 for name in self.processes)))
+            all(self.result.get(name + '_exit') in ((0, 143, -15) if name == 'cdsp-root' else (0,))
+                for name in self.processes)))
         self.result['completed_monotonic_ns'] = time.monotonic_ns()
         (Path(self.data['raw']) / 'controller-session-result.json').write_text(json.dumps(self.result, indent=2) + '\n')
         return self.result

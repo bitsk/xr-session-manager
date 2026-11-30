@@ -98,6 +98,15 @@ def diagnostic_recording():
     return values
 
 
+def apply_controller_pose_environment(env, data):
+    if 'controller_pose_socket' in data:
+        env.update(A081_CONTROLLER_POSE_SOCKET=data['controller_pose_socket'],
+                   A081_CONTROLLER_POSE_PROFILE='openvr-head-raw-v1')
+    else:
+        env.pop('A081_CONTROLLER_POSE_SOCKET', None)
+        env.pop('A081_CONTROLLER_POSE_PROFILE', None)
+
+
 def environment(data):
     env = dict(os.environ)
     for name in ('LD_PRELOAD', 'VR_DRIVER_PATH', 'STEAMVR_VRENV', 'VK_ICD_FILENAMES',
@@ -140,17 +149,13 @@ def environment(data):
     env['XR_SCENE_CONTROLS_STATUS_FILE'] = '/run/user/' + str(UID) + '/xr-scene-controls.json'
     # Persisted root-owned session data reaches every real vrserver child,
     # including systemd launch; this does not rely on caller shell variables.
-    for name in ('A081_CONTROLLER_POSE_SOCKET', 'A081_CONTROLLER_POSE_PROFILE'):
-        env.pop(name, None)
+    apply_controller_pose_environment(env, data)
     for hand in ('LEFT', 'RIGHT'):
         name = 'A081_CONTROLLER_RENDER_MODEL_' + hand
         env.pop(name, None)
         model = PROFILE.get('controller_render_models', {}).get(hand.lower())
         if model:
             env[name] = model
-    if data.get('controller_pose_socket'):
-        env.update(A081_CONTROLLER_POSE_SOCKET=data['controller_pose_socket'],
-                   A081_CONTROLLER_POSE_PROFILE='openvr-head-raw-v1')
     # load_profile restricts this namespace to graphics choices. Session paths,
     # account identity and real tracking endpoint metadata cannot be replaced.
     env.pop('QIYU_TRACKING_RECOVERY_DISPLAY_GUARD', None)

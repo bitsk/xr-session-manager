@@ -119,10 +119,25 @@ class DesktopSession:
 
     def spawn(self, argv, environment, name):
         env = dict(os.environ, **environment)
+        if self.hardware_data is not None:
+            self.hardware.apply_controller_pose_environment(env, self.hardware_data)
         with (self.directory / (name + '.log')).open('ab') as log:
             return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=log,
                                     stderr=subprocess.STDOUT, start_new_session=True,
                                     **self.profile['identity'])
+
+    def wait_controller_owner(self):
+        if self.hardware_data is None or 'controller_pose_socket' not in self.hardware_data:
+            return
+        ready = Path(self.hardware_data['raw']) / 'controller-ready'
+        deadline = time.monotonic() + 90
+        while not ready.exists():
+            if not self.hardware.active(self.hardware.TRACKING_UNIT):
+                raise RuntimeError('Shared tracking owner exited before controller readiness')
+            if time.monotonic() >= deadline:
+                raise TimeoutError('Shared tracking owner did not publish controller readiness')
+            time.sleep(0.1)
+        self.record('controller_ready', pose_socket=self.hardware_data['controller_pose_socket'])
 
     def start_native(self):
         self.units_start(self.profile['native']['units'], self.native_units)
@@ -284,6 +299,7 @@ def main():
         try:
             session.prepare_tracking()
             session.units_start(profile['shared_units'], session.shared_units)
+            session.wait_controller_owner()
             session.start_native()
             while running:
                 session.poll()

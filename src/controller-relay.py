@@ -41,6 +41,7 @@ def main():
         parser.error('Expected the selected graphics account and a live producer pipe; files are not input')
     directory.mkdir(mode=0o755)
     path = directory / 'tracking.sock'
+    pending_path = directory / 'listening.sock'
     server = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET | socket.SOCK_CLOEXEC)
     selector = selectors.DefaultSelector()
     clients = set()
@@ -50,8 +51,12 @@ def main():
     started = time.monotonic()
     cause = 'duration'
     try:
-        server.bind(str(path)); os.chown(path, 0, account.pw_gid); os.chmod(path, 0o660)
-        server.listen(4); server.setblocking(False)
+        server.bind(str(pending_path))
+        os.chown(pending_path, 0, account.pw_gid)
+        os.chmod(pending_path, 0o660)
+        server.listen(4)
+        pending_path.rename(path)
+        server.setblocking(False)
         selector.register(server, selectors.EVENT_READ, 'accept')
         os.set_blocking(args.input_fd, False)
         selector.register(args.input_fd, selectors.EVENT_READ, 'source')
@@ -108,7 +113,9 @@ def main():
         for client in clients: client.close()
         selector.close(); server.close()
         if record: record.close()
-        path.unlink(missing_ok=True); directory.rmdir()
+        path.unlink(missing_ok=True)
+        pending_path.unlink(missing_ok=True)
+        directory.rmdir()
         print(json.dumps({'kind':'controller_relay_end','cause':cause,'packets':packets,
                           'rejected_clients':rejected_clients,'dropped_clients':dropped_clients,
                           'elapsed_seconds':time.monotonic()-started}), flush=True)

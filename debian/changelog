@@ -1,3 +1,10 @@
+xr-session-manager (0.3.33+lumen2) unstable; urgency=medium
+
+  * Share the hardware profile's controller tracker and verified pose socket
+    across native and SteamVR graphics handoffs.
+
+ -- openKylin XR SIG <xr@lists.openkylin.top>  Tue, 01 Dec 2026 03:09:11 +0800
+
 xr-session-manager (0.3.33+lumen1) unstable; urgency=medium
 
   * Add the isolated native desktop arbiter and graphics-only SteamVR
