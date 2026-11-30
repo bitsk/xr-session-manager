@@ -323,7 +323,7 @@ Environment=XDG_SEAT=seat0
 Environment=XDG_VTNR=7
 ExecStartPre=+/usr/bin/chvt 7
 ExecStart=/usr/bin/python3 {PROGRAMS}/launch.py start
-ExecStop=/usr/bin/python3 {PROGRAMS}/launch.py shutdown
+ExecStop=+/usr/bin/python3 {PROGRAMS}/session.py graphics-stop
 StandardInput=tty
 TTYPath=/dev/tty7
 TTYReset=no
@@ -334,6 +334,7 @@ LimitRTPRIO=95
 KillMode=mixed
 TimeoutStopSec=150
 Restart=no
+InaccessiblePaths={STEAMVR}/drivers/cv/bin/linuxarm64/libArcturusPerception.so
 """)
     run('systemctl', 'daemon-reload')
 
@@ -550,7 +551,7 @@ KillMode=mixed
 TimeoutStopSec={210 if SCENE['mode'] == 'command' else 150}
 RuntimeMaxSec={seconds + 145 if seconds else 'infinity'}
 Restart=no
-InaccessiblePaths=/opt/steamvr/drivers/cv/bin/linuxarm64/libArcturusPerception.so
+InaccessiblePaths={STEAMVR}/drivers/cv/bin/linuxarm64/libArcturusPerception.so
 ''')
         write_tracking_unit(seconds)
         run('systemctl', 'daemon-reload')
@@ -576,7 +577,7 @@ InaccessiblePaths=/opt/steamvr/drivers/cv/bin/linuxarm64/libArcturusPerception.s
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('start', 'stop', 'status', 'shutdown', 'cleanup'))
+    parser.add_argument('action', choices=('start', 'stop', 'status', 'shutdown', 'cleanup', 'graphics-stop'))
     parser.add_argument('--seconds', type=int, default=60, help='0 continues until explicit stop; 60..300 is bounded')
     parser.add_argument('--trial')
     parser.add_argument('--gain', type=int, choices=(16, 64), default=16)
@@ -604,6 +605,8 @@ def main():
         cleanup(args.trial)
     elif args.action == 'shutdown':
         shutdown()
+    elif args.action == 'graphics-stop':
+        run('runuser', '-u', USER, '--', 'python3', str(PROGRAMS / 'launch.py'), 'shutdown')
     elif args.action == 'stop':
         if UNIT_PATH.exists():
             if not UNIT_PATH.read_text().startswith(HEADER):
