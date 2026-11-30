@@ -299,12 +299,10 @@ def prepare_steamvr_graphics(data, unit):
     logs = directory / 'logs'
     data['runtime_log_directory'] = str(logs)
     for name in ('config', 'logs'):
-        (directory / name).mkdir(mode=0o700, exist_ok=True)
+        (directory / name).mkdir(mode=0o700)
     prepare_steamvr_state(data, selected_driver(), directory, logs)
     for path in directory.rglob('*'):
         os.chown(path, UID, GID)
-    for name in ('display.json', 'children.json', 'shutdown.json'):
-        (directory / name).unlink(missing_ok=True)
     save(data)
     target = Path('/run/systemd/system') / unit
     if target.exists() and not target.read_text().startswith(HEADER):
