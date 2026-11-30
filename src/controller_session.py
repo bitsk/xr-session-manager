@@ -64,11 +64,21 @@ def fastrpc_snapshot(directory, phase='after'):
     if phase not in ('before', 'after'):
         raise ValueError('Unexpected FastRPC snapshot phase')
     directory = Path(directory)
-    deadline = time.monotonic() + (3 if phase == 'after' else 0)
+    deadline = time.monotonic() + 3
     attempts = 0
     while True:
         attempts += 1
-        raw = Path('/sys/kernel/debug/dma_buf/bufinfo').read_text()
+        # debugfs takes the global dma-buf list lock before reservation locks.
+        # A renderer closing buffers can take them in the opposite order.
+        # Keep this optional reader in a killable child so it cannot pin
+        # graphics teardown or the hardware owner indefinitely.
+        try:
+            raw = subprocess.run(['/bin/cat', '/sys/kernel/debug/dma_buf/bufinfo'],
+                                 capture_output=True, text=True, check=True, timeout=1).stdout
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= deadline:
+                raise RuntimeError('DMA exporter report remained busy; reclamation is unverified')
+            continue
         (directory / ('dma-' + phase + '.txt')).write_text(raw)
         if 'exp_name' not in raw or not re.search(r'^Total \d+ objects, \d+ bytes$', raw, re.M):
             raise RuntimeError('Unknown DMA exporter report; cannot verify reclamation')

@@ -112,8 +112,8 @@ rig = camera_rig(PROFILE)
 external_fsin = rig['synchronization'] == 'external-fsin'
 sensor_master = rig['synchronization'] == 'sensor-master'
 active_gpio, fsin_gpio = rig.get('active_gpio'), rig.get('fsin_gpio')
-if not external_fsin and three_phase:
-    parser.error('The three-phase protocol requires external FSIN')
+if not (external_fsin or sensor_master) and three_phase:
+    parser.error('The three-phase protocol requires synchronized sensors')
 if sensor_master and not args.timing:
     parser.error('The sensor-master candidate requires real QCFT timing capture')
 transport = PROFILE.get('controller_transport', {'type': 'nordic-spi'})
