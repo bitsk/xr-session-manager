@@ -1,3 +1,9 @@
+xr-session-manager (0.3.39) unstable; urgency=medium
+
+  * Pass selected short exposure controls to the shared camera owner.
+
+ -- bits <bigbits@hackx.cc>  Mon, 30 Nov 2026 16:43:17 +0800
+
 xr-session-manager (0.3.38) unstable; urgency=medium
 
   * Start the shared CDSP root listener before loading controller models.

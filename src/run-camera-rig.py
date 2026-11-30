@@ -65,6 +65,11 @@ if controller_exposure_profile not in ('', 'stock-40us-nearest-lines', 'kernel-t
 # integration to the observed stock40us is2rows=38666ns, not exactly40us.
 controller_exposure_lines = 2 if controller_exposure_profile else 250
 controller_gain = 32 if controller_exposure_profile else args.gain
+if controller_exposure_profile:
+    controller_exposure_lines = int(os.environ.get('A081_CONTROLLER_PATTERN_SHORT_LINES', '2'))
+    controller_gain = int(os.environ.get('A081_CONTROLLER_PATTERN_SHORT_GAIN', '32'))
+    if not 1 <= controller_exposure_lines <= 670 or not 1 <= controller_gain <= 1023:
+        parser.error('Short exposure controls must fit the 690-line sensor pattern')
 three_phase = controller_exposure_profile == 'kernel-three-phase'
 pattern_phase2_lines, pattern_phase2_gain = 250, args.gain
 stop_requested = False
@@ -693,6 +698,8 @@ try:
                    A081_CONTROLLER_CAMERA_EXPOSURE_NS=str(slots[2]['fixed_nominal_exposure_ns']))
     if three_phase:
         env.update(A081_CONTROLLER_PATTERN_CSID_NODES=','.join(s['csid_subdev'] for s in slots),
+                   A081_CONTROLLER_PATTERN_SHORT_LINES=str(controller_exposure_lines),
+                   A081_CONTROLLER_PATTERN_SHORT_GAIN=str(controller_gain),
                    A081_CONTROLLER_PATTERN_PHASE2_LINES=str(pattern_phase2_lines),
                    A081_CONTROLLER_PATTERN_PHASE2_GAIN=str(pattern_phase2_gain))
     env.pop('A081_PASSTHROUGH_CAMERA_NODES', None)
