@@ -1,3 +1,10 @@
+xr-session-manager (0.3.33+lumen1) unstable; urgency=medium
+
+  * Add the isolated native desktop arbiter and graphics-only SteamVR
+    handoff.
+
+ -- openKylin XR SIG <xr@lists.openkylin.top>  Mon, 30 Nov 2026 13:29:32 +0800
+
 xr-session-manager (0.3.33) unstable; urgency=medium
 
   * Report an exited scene before runtime failure cleanup waits for it.
