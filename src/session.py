@@ -22,7 +22,7 @@ from controller_session import read_plan
 from desktop_owner import pause_ukui_manager, stop_desktop, restore_desktop
 from sensor_consumers import pause as pause_sensor_consumers, restore as restore_sensor_consumers
 from common import PROGRAMS
-from common import (CURRENT, DESKTOP, PREFIX, UNIT, VIEWER, TRACKING_UNIT, current, selected_driver,
+from common import (CURRENT, DESKTOP, PREFIX, UNIT, VIEWER, TRACKING_UNIT, current, environment, SYSTEM_ICD, selected_driver,
                     selected_gamescope, PROFILE, USER, UID, GID, SESSION_HOME, ROOTFS, STEAMVR,
                     UTILITIES, KMS_ICD, SCENE, RUNTIME_LIBRARY_PATH)
 
