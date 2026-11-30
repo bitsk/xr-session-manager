@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Own native desktop children and transfer their hardware lifetime to SteamVR."""
 import argparse
+import ctypes
 import fcntl
 import json
 import os
@@ -51,6 +52,10 @@ def read_profile(path):
 
 class DesktopSession:
     def __init__(self, profile, directory):
+        libc = ctypes.CDLL(None, use_errno=True)
+        # Adopt orphaned application children so their process groups can drain.
+        if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+            raise OSError(ctypes.get_errno(), 'enable session child reaping')
         self.profile = profile
         self.directory = directory
         self.children = []
@@ -121,33 +126,62 @@ class DesktopSession:
             if process.poll() is not None:
                 raise RuntimeError(f'Native child {process.pid} exited {process.returncode}')
 
+    @staticmethod
+    def group_alive(process):
+        # The leader has already been reaped through Popen. Reap its adopted
+        # descendants in this group before checking the kernel group lifetime.
+        while True:
+            try:
+                pid, _ = os.waitpid(-process.pid, os.WNOHANG)
+            except ChildProcessError:
+                break
+            if pid == 0:
+                break
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def retire(self, process):
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        result = process.wait(timeout=30)
+        deadline = time.monotonic() + 30
+        while self.group_alive(process):
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f'Child group {process.pid} has not released ownership')
+            time.sleep(0.01)
+        return result
+
     def stop_native(self):
-        # Clients drain before the Wayland service and Monado compositor. Each
-        # process is reaped before the next hardware owner can be started.
+        # Clients drain before the window service and Monado compositor.
+        errors = []
         while self.children:
             process = self.children[-1]
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGTERM)
-            result = process.wait(timeout=30)
+            result = self.retire(process)
             self.children.pop()
-            try:
-                os.killpg(process.pid, 0)
-            except ProcessLookupError:
-                pass
-            else:
-                raise RuntimeError(f'Native child group {process.pid} still owns descendants')
             if result not in (0, -signal.SIGTERM):
-                raise RuntimeError(f'Native child {process.pid} failed during exit: {result}')
+                errors.append(f'Native child {process.pid} failed during exit: {result}')
         self.units_stop(self.native_units)
         self.mode = 'stopped'
         self.record('native_released')
+        if errors:
+            raise RuntimeError('; '.join(errors))
 
     def launch(self, argv):
         if self.mode != 'native':
             raise ValueError('A SteamVR application already owns the session')
         self.stop_native()
-        self.units_start(self.profile['steamvr']['units'], self.steam_units)
-        self.app = self.spawn(argv, 'steamvr', 'steamvr-application')
+        try:
+            self.units_start(self.profile['steamvr']['units'], self.steam_units)
+            self.app = self.spawn(argv, 'steamvr', 'steamvr-application')
+        except (OSError, subprocess.SubprocessError) as error:
+            self.units_stop(self.steam_units)
+            self.start_native()
+            raise ValueError(f'Application launch failed; desktop restored: {error}') from error
         self.mode = 'steamvr'
         self.record('steamvr_application_started', pid=self.app.pid)
 
@@ -155,6 +189,8 @@ class DesktopSession:
         if self.mode == 'native':
             self.check_native()
         elif self.mode == 'steamvr' and self.app.poll() is not None:
+            if self.group_alive(self.app):
+                return
             result = self.app.returncode
             self.app = None
             self.units_stop(self.steam_units)
@@ -164,13 +200,14 @@ class DesktopSession:
 
     def close(self):
         if self.app is not None:
-            if self.app.poll() is None:
-                os.killpg(self.app.pid, signal.SIGTERM)
-            self.app.wait(timeout=30)
+            self.retire(self.app)
             self.app = None
         self.units_stop(self.steam_units)
-        self.stop_native()
-        self.units_stop(self.shared_units)
+        try:
+            self.stop_native()
+        finally:
+            if not self.children and not self.native_units:
+                self.units_stop(self.shared_units)
 
 
 def main():
@@ -214,7 +251,11 @@ def main():
                     continue
                 with client:
                     client.settimeout(2)
-                    packet, _, flags, _ = client.recvmsg(65536)
+                    try:
+                        packet, _, flags, _ = client.recvmsg(65536)
+                    except (ConnectionError, TimeoutError) as error:
+                        session.record('control_request_cancelled', error=str(error))
+                        continue
                     try:
                         if flags & socket.MSG_TRUNC:
                             raise ValueError('Desktop request exceeds packet limit')
@@ -229,10 +270,15 @@ def main():
                         response = dict(ok=True, mode=session.mode, sequence=session.sequence)
                     except (ValueError, KeyError, TypeError) as error:
                         response = dict(ok=False, error=str(error))
-                    client.send(json.dumps(response).encode())
+                    try:
+                        client.send(json.dumps(response).encode())
+                    except (ConnectionError, TimeoutError) as error:
+                        session.record('control_response_cancelled', error=str(error))
         finally:
-            session.close()
-            control.unlink()
+            try:
+                session.close()
+            finally:
+                control.unlink()
 
 
 if __name__ == '__main__':

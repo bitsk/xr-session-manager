@@ -84,6 +84,25 @@ with tempfile.TemporaryDirectory(prefix='xr-session-ipc-') as tmp:
                     client.send(json.dumps(value).encode())
                     return json.loads(client.recv(65536))
             assert not request(dict(op='launch', argv=['relative-command']))['ok']
+            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as client:
+                client.connect(str(control))
+            time.sleep(0.15)
+            assert request(dict(op='status'))['mode'] == 'native'
+            failure = request(dict(op='launch', argv=['/nonexistent-xr-application']))
+            assert not failure['ok'] and 'desktop restored' in failure['error']
+            assert request(dict(op='status'))['mode'] == 'native'
+            # An OpenVR launcher can exit while a real child still owns graphics.
+            launcher = [sys.executable, '-c',
+                        'import os,time; child=os.fork(); '
+                        'time.sleep(0 if child else 0.6)']
+            response = request(dict(op='launch', argv=launcher))
+            assert response['ok']
+            time.sleep(0.2)
+            assert request(dict(op='status'))['mode'] == 'steamvr'
+            deadline = time.monotonic() + 10
+            while request(dict(op='status'))['mode'] != 'native':
+                assert process.poll() is None and time.monotonic() < deadline
+                time.sleep(0.01)
             for cycle in range(5):
                 response = request(dict(op='launch', argv=['/usr/bin/true']))
                 assert response['ok'] and response['mode'] == 'steamvr'
