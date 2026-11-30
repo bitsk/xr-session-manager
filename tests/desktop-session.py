@@ -7,6 +7,9 @@ import os
 from pathlib import Path
 import pwd
 import sys
+import socket
+import subprocess
+import time
 import tempfile
 
 spec = importlib.util.spec_from_file_location('desktop_session', Path(__file__).resolve().parents[1] / 'src/desktop_session.py')
@@ -22,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix='xr-session-test-') as tmp:
              'signal.signal(signal.SIGTERM,lambda *_: (s.close(),p.unlink(),sys.exit(0))); '
              'time.sleep(120)', str(endpoint)]
     profile = dict(format='xr-native-desktop.v1', user=pwd.getpwuid(os.geteuid()).pw_name,
-                   runtime_directory=str(root),
+                   runtime_directory=str(root), shared_units=[],
                    native=dict(environment=dict(XR_RUNTIME_JSON=str(root / 'runtime.json')), units=[],
                                children=[dict(argv=child, ready_socket=str(endpoint))]),
                    steamvr=dict(environment={}, units=[]))
@@ -55,3 +58,44 @@ with tempfile.TemporaryDirectory(prefix='xr-session-test-') as tmp:
         assert 'failed during exit: 1' in str(error)
     assert not session.children and not endpoint.exists()
 print('desktop_session real child cycles=5 failed_start_rejected=yes')
+
+with tempfile.TemporaryDirectory(prefix='xr-session-ipc-') as tmp:
+    root = Path(tmp)
+    config = root / 'profile.json'
+    endpoint = root / 'native.sock'
+    profile['runtime_directory'] = str(root)
+    profile['native']['children'][0]['argv'][-1] = str(endpoint)
+    profile['native']['children'][0]['ready_socket'] = str(endpoint)
+    config.write_text(json.dumps(profile))
+    config.chmod(0o600)
+    with (root / 'controller.log').open('w') as log:
+        process = subprocess.Popen([sys.executable, str(Path(module.__file__)), '--profile', str(config)], stdout=log, stderr=log)
+        try:
+            control = root / 'control.sock'
+            deadline = time.monotonic() + 10
+            while not endpoint.is_socket():
+                assert process.poll() is None
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            def request(value):
+                with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as client:
+                    client.settimeout(5)
+                    client.connect(str(control))
+                    client.send(json.dumps(value).encode())
+                    return json.loads(client.recv(65536))
+            assert not request(dict(op='launch', argv=['relative-command']))['ok']
+            for cycle in range(5):
+                response = request(dict(op='launch', argv=['/usr/bin/true']))
+                assert response['ok'] and response['mode'] == 'steamvr'
+                deadline = time.monotonic() + 10
+                while request(dict(op='status'))['mode'] != 'native':
+                    assert process.poll() is None and time.monotonic() < deadline
+                    time.sleep(0.01)
+            process.terminate()
+            assert process.wait(timeout=10) == 0
+            assert not control.exists() and not endpoint.exists()
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=10)
+print('desktop_session real command IPC cycles=5 invalid_launch_rejected=yes')

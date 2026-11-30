@@ -29,6 +29,9 @@ def read_profile(path):
     p['control_gid'] = account.pw_gid
     if not Path(p['runtime_directory']).is_absolute():
         raise ValueError('Desktop runtime directory must be absolute')
+    for unit in p['shared_units']:
+        if not isinstance(unit, str) or '/' in unit or not unit.endswith('.service'):
+            raise ValueError('Shared hardware owners must be explicit systemd services')
     for mode in ('native', 'steamvr'):
         environment = p[mode]['environment']
         if not isinstance(environment, dict) or any(not isinstance(v, str) or '\0' in v for v in environment.values()):
@@ -51,6 +54,7 @@ class DesktopSession:
         self.profile = profile
         self.directory = directory
         self.children = []
+        self.shared_units = []
         self.native_units = []
         self.steam_units = []
         self.app = None
@@ -66,8 +70,8 @@ class DesktopSession:
         temporary.write_text(json.dumps(data) + '\n')
         temporary.replace(state)
 
-    def units_start(self, mode, owned):
-        for unit in self.profile[mode]['units']:
+    def units_start(self, units, owned):
+        for unit in units:
             result = subprocess.run(['systemctl', 'is-active', '--quiet', unit])
             if result.returncode not in (0, 3):
                 raise RuntimeError('Cannot determine unit state: ' + unit)
@@ -94,7 +98,7 @@ class DesktopSession:
                                     **self.profile['identity'])
 
     def start_native(self):
-        self.units_start('native', self.native_units)
+        self.units_start(self.profile['native']['units'], self.native_units)
         for i, child in enumerate(self.profile['native']['children']):
             ready = Path(child['ready_socket']) if child.get('ready_socket') else None
             if ready is not None and ready.exists():
@@ -142,7 +146,7 @@ class DesktopSession:
         if self.mode != 'native':
             raise ValueError('A SteamVR application already owns the session')
         self.stop_native()
-        self.units_start('steamvr', self.steam_units)
+        self.units_start(self.profile['steamvr']['units'], self.steam_units)
         self.app = self.spawn(argv, 'steamvr', 'steamvr-application')
         self.mode = 'steamvr'
         self.record('steamvr_application_started', pid=self.app.pid)
@@ -166,6 +170,7 @@ class DesktopSession:
             self.app = None
         self.units_stop(self.steam_units)
         self.stop_native()
+        self.units_stop(self.shared_units)
 
 
 def main():
@@ -199,6 +204,7 @@ def main():
         server.listen(4)
         server.settimeout(0.1)
         try:
+            session.units_start(profile['shared_units'], session.shared_units)
             session.start_native()
             while running:
                 session.poll()

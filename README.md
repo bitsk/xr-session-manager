@@ -150,7 +150,10 @@ The Lumen desktop entry is `xr-session desktop --profile /etc/xr/native-desktop.
 Its `xr-native-desktop.v1` JSON profile specifies the graphics `user`, a private
 `runtime_directory`, and `native` / `steamvr` objects. Each mode supplies an
 explicit `environment` and an ordered list of system `units` that own its
-hardware. The native mode also provides ordered `children`, each with `argv`
+hardware. A top-level `shared_units` list holds tracking for the lifetime of
+the parent session, across both graphics modes. It starts before either mode
+and stops after both have drained. Mode services must own graphics only.
+The native mode also provides ordered `children`, each with `argv`
 and an optional `ready_socket`. Put Monado first, then Shell, the Wayland
 service and scene clients. Set the native `XR_RUNTIME_JSON` explicitly.
 
