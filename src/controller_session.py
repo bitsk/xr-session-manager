@@ -6,9 +6,11 @@ The caller provides an explicit plan selecting its actual SDK launcher and
 optional Nordic feeder. This module never opens cameras or radio itself.
 """
 import json
+import fcntl
 import os
 from pathlib import Path
 import re
+import select
 import signal
 import socket
 import stat
@@ -182,6 +184,7 @@ class ControllerSession:
         self.plan = None
         self.input_directory = None
         self.haptic_path = None
+        self.cdsp_lock = None
         self.transport = data.get('controller_transport', {'type': 'nordic-spi'})
         self.reset_path = (Path(data.get('controller_reset') or NORDIC_RESET)
                            if self.transport['type'] == 'nordic-spi' else None)
@@ -221,6 +224,38 @@ class ControllerSession:
         if self.plan.get('transport', {'type': 'nordic-spi'}) != self.transport:
             raise ValueError('Controller plan transport disagrees with the session profile')
         self.result['sdk_mountpoints'] = prepare_sdk_mountpoints(self.plan)
+        shared_cdsp = self.plan['camera_env'].get('A081_CONTROLLER_SHARED_CDSP') == '1'
+        if shared_cdsp:
+            # The SDK factory loads SNPE before the camera/head client starts.
+            # Its root-PD file service must already answer firmware lookups.
+            argv = self.plan['producer_argv']
+            if argv.count('--cdsp-runtime') != 1:
+                raise ValueError('Shared CDSP requires one explicit runtime')
+            runtime = trusted_file(argv[argv.index('--cdsp-runtime') + 1])
+            if runtime != Path(self.prefix / 'tracking/stock-runtime/qcom'):
+                raise ValueError('Head and controller must share the same CDSP assets')
+            self.cdsp_lock = open('/run/mix-xr-stock-cdsp.lock', 'w')
+            fcntl.flock(self.cdsp_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            ready_read, ready_write = os.pipe2(os.O_CLOEXEC)
+            try:
+                root = self.spawn('cdsp-root', ['/usr/bin/xr-hexagonrpcd',
+                    '-f', '/dev/fastrpc-cdsp', '-d', 'cdsp', '-R', str(runtime),
+                    '-n', str(ready_write)], (ready_write,))
+                os.close(ready_write)
+                ready_write = -1
+                deadline = time.monotonic() + 10
+                while root.poll() is None and time.monotonic() < deadline:
+                    if select.select([ready_read], [], [], .1)[0]:
+                        if os.read(ready_read, 1) == b'R':
+                            break
+                        raise RuntimeError('CDSP root listener closed before readiness')
+                else:
+                    raise RuntimeError('CDSP root listener did not become ready')
+                self.result['cdsp_root_ready'] = True
+            finally:
+                os.close(ready_read)
+                if ready_write >= 0:
+                    os.close(ready_write)
         # The camera owner releases reset only after camera-active/HWGP1 are
         # high. Radio may open its transport now and wait for the real DRDY.
         if self.reset_path is not None:
@@ -254,11 +289,7 @@ class ControllerSession:
             self.spawn('sdk', argv, (write_fd,))
         finally:
             os.close(read_fd); os.close(write_fd)
-        # In a failed VR700 run, readiness appeared 17.4 seconds after startup,
-        # only after a DSP watchdog/restart. This does not establish healthy
-        # initialization or what caused the watchdog. The unverified 45-second
-        # candidate separates readiness observation from the earlier supervisor
-        # timeout; live process/socket checks still apply.
+        # Require both real endpoints within the bounded SDK startup window.
         deadline = time.monotonic() + 45
         input_path = Path(self.plan['input_socket'])
         output_path = Path(self.data['controller_pose_socket'])
@@ -292,7 +323,10 @@ class ControllerSession:
                 self.spawn('radio', radio)
         self.result.update(started=True, input_socket=str(input_path),
                            output_socket=str(output_path), radio_started='radio' in self.processes)
-        return dict(self.plan['camera_env'])
+        environment = dict(self.plan['camera_env'])
+        if shared_cdsp:
+            environment['XR_CDSP_ROOT_PID'] = str(self.processes['cdsp-root'].pid)
+        return environment
 
     def check(self):
         if not self.plan:
@@ -317,7 +351,7 @@ class ControllerSession:
                 self.haptic_path.unlink(missing_ok=True)
             except OSError as error:
                 self.result.setdefault('cleanup_errors', []).append('haptic_socket_cleanup: ' + str(error))
-        for name in ('radio', 'sdk', 'relay'):
+        for name in ('radio', 'sdk', 'relay', 'cdsp-root'):
             process = self.processes.get(name)
             if process is None:
                 continue
@@ -334,6 +368,9 @@ class ControllerSession:
                 self.signal_group(name, signal.SIGKILL)
                 process.wait(timeout=3)
             self.result[name + '_exit'] = process.returncode
+        if self.cdsp_lock is not None:
+            self.cdsp_lock.close()
+            self.cdsp_lock = None
         if self.plan and self.plan['camera_env'].get('A081_CONTROLLER_SHARED_CDSP') == '1':
             try:
                 final_cdsp = fastrpc_snapshot(self.data['raw'])
@@ -360,7 +397,8 @@ class ControllerSession:
         self.result['cleanup_pass'] = (not self.result.get('cleanup_errors') and
             all(process.poll() is not None for process in self.processes.values()))
         self.result['pass'] = (not self.plan or (self.result['started'] and not self.result.get('cleanup_errors') and
-            all(self.result.get(name + '_exit') == 0 for name in self.processes)))
+            all(self.result.get(name + '_exit') in ((0, 143, -15) if name == 'cdsp-root' else (0,))
+                for name in self.processes)))
         self.result['completed_monotonic_ns'] = time.monotonic_ns()
         (Path(self.data['raw']) / 'controller-session-result.json').write_text(json.dumps(self.result, indent=2) + '\n')
         return self.result

@@ -1,3 +1,10 @@
+xr-session-manager (0.3.37) unstable; urgency=medium
+
+  * Start the shared CDSP root listener before loading controller models.
+  * Bound exit and CDSP debugfs snapshots so graphics teardown can finish.
+
+ -- bits <bigbits@hackx.cc>  Mon, 30 Nov 2026 15:35:09 +0800
+
 xr-session-manager (0.3.36) unstable; urgency=medium
 
   * Reuse the SOF exposure schedule with sensor-master synchronization.

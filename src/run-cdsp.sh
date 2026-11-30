@@ -22,8 +22,14 @@ daemon=/usr/bin/xr-hexagonrpcd
 plugin=$(readlink -f "${3:-/usr/lib/aarch64-linux-gnu/xr/head-tracking/liba081-qvr-client-live-stream.so}")
 runtime=$base/stock-runtime/qcom
 [[ -x "$daemon" && -f "$plugin" && -f "$runtime/dsp/cdsp/fastrpc_shell_3" ]]
-exec 9>/run/mix-xr-stock-cdsp.lock
-flock -n 9 || { echo 'Another XR CDSP session owns the lock' >&2; exit 1; }
+shared_root=${XR_CDSP_ROOT_PID:-}
+if [[ -n $shared_root ]]; then
+    [[ $shared_root =~ ^[0-9]+$ && ${A081_CONTROLLER_SHARED_CDSP:-0} == 1 ]]
+    kill -0 "$shared_root"
+else
+    exec 9>/run/mix-xr-stock-cdsp.lock
+    flock -n 9 || { echo 'Another XR CDSP session owns the lock' >&2; exit 1; }
+fi
 mkdir -p "$base/runs"
 logdir=$(mktemp -d "$base/runs/$stage-XXXXXXXX")
 export A081_QVR_OUTPUT_DIR="$logdir"
@@ -32,7 +38,7 @@ export A081_QVR_OUTPUT_DIR="$logdir"
 # point: it cannot prove ownership/reclamation of this bounded session.
 dma_snapshot() {
     python3 - "$logdir" "$1" "${2:-0}" <<'PY'
-import json, re, sys, time
+import json, os, re, subprocess, sys, time
 from pathlib import Path
 
 directory, phase = Path(sys.argv[1]), sys.argv[2]
@@ -41,7 +47,8 @@ deadline = time.monotonic() + (3 if phase == 'after' and not deferred else 0)
 attempts = 0
 while True:
     attempts += 1
-    raw = Path('/sys/kernel/debug/dma_buf/bufinfo').read_text()
+    raw = subprocess.run(['/bin/cat', '/sys/kernel/debug/dma_buf/bufinfo'],
+                         capture_output=True, text=True, check=True, timeout=1).stdout
     (directory / ('dma-' + phase + '.txt')).write_text(raw)
     if 'exp_name' not in raw or not re.search(r'^Total \d+ objects, \d+ bytes$', raw, re.M):
         raise RuntimeError('Unknown DMA exporter report; cannot verify reclamation')
@@ -75,7 +82,7 @@ print('stage=session_dma_' + phase + ' rc=' + str(result['rc']) +
       ' cdsp_fds=' + str(len(fds)) + ' attempts=' + str(attempts) + (' deferred=1' if deferred else ''))
 # SDSP buffers may be live in a direct session, but CDSP must still be
 # unowned before we start its listener. Reuse the FDs from this same scan.
-if phase == 'before' and fds:
+if phase == 'before' and fds and not os.environ.get('XR_CDSP_ROOT_PID'):
     print('CDSP already open: ' + ', '.join(fds), file=sys.stderr)
     raise SystemExit(1)
 raise SystemExit(0 if deferred else result['rc'])
@@ -105,9 +112,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 # Root PD must answer stock oemconfig/testsig lookups, including ENOENT.
 # Do not add testsig, unsigned flags or a global replacement sensor daemon.
-python3 "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/bounded_run.py" --log "$logdir/root.log" -- timeout --signal=TERM --kill-after=3s "$root_timeout" "$daemon" \
-    -f /dev/fastrpc-cdsp -d cdsp -R "$runtime" &
-root_pid=$!
+if [[ -z $shared_root ]]; then
+    python3 "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/bounded_run.py" --log "$logdir/root.log" -- timeout --signal=TERM --kill-after=3s "$root_timeout" "$daemon" \
+        -f /dev/fastrpc-cdsp -d cdsp -R "$runtime" &
+    root_pid=$!
+fi
 set +e
 A081_QVR_STAGE=$stage python3 "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/bounded_run.py" --log "$logdir/client.log" -- timeout --signal=TERM --kill-after=3s "$client_timeout" "$daemon" \
     -f /dev/fastrpc-cdsp -c "$runtime/dsp/cdsp/fastrpc_shell_3" \
