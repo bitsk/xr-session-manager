@@ -142,3 +142,27 @@ this path does not generate or retain alternative sensor packages.
 The active profile supplies the system Vulkan ICD to the native scene. The
 scene owner handles immersive app launch and return within the selected
 runtime. The system service continues running the compositor and tracking.
+
+
+## Native desktop and SteamVR application ownership
+
+The Lumen desktop entry is `xr-session desktop --profile /etc/xr/native-desktop.json`.
+Its `xr-native-desktop.v1` JSON profile specifies the graphics `user`, a private
+`runtime_directory`, and `native` / `steamvr` objects. Each mode supplies an
+explicit `environment` and an ordered list of system `units` that own its
+hardware. The native mode also provides ordered `children`, each with `argv`
+and an optional `ready_socket`. Put Monado first, then Shell, the Wayland
+service and scene clients. Set the native `XR_RUNTIME_JSON` explicitly.
+
+The controller creates `control.sock` in the state directory. Same-user clients
+send one bounded JSON packet over SOCK_SEQPACKET. `{"op":"status"}` returns
+its mode; `{"op":"launch","argv":["/usr/bin/openvr-application"]}` starts an
+OpenVR application. Native clients exit in reverse dependency order. All
+children are reaped and hardware services stopped before the SteamVR services
+start. When the application exits, those services stop before the native
+desktop is recreated. Startup, readiness and shutdown errors terminate the
+transaction and preserve their failure status in the service log.
+
+Use a separate profile and system service for qualification. Profile installation
+has no activation side effects. Evidence must include physical DRM ownership,
+tracking ownership and five actual application round trips on the target.

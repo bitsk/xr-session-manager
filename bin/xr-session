@@ -1,4 +1,8 @@
 #!/bin/sh
+if [ "$1" = desktop ]; then
+    shift
+    exec python3 /usr/lib/xr/session-manager/desktop_session.py "$@"
+fi
 if [ "$1" = recording ]; then
     shift
     exec python3 /usr/lib/xr/session-manager/recording_control.py "$@"

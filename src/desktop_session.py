@@ -1,0 +1,233 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Own native desktop children and transfer their hardware lifetime to SteamVR."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import pwd
+import signal
+import socket
+import stat
+import subprocess
+import time
+
+
+def read_profile(path):
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ValueError('Desktop profile must be an owner-controlled regular file')
+    p = json.loads(path.read_text())
+    if p['format'] != 'xr-native-desktop.v1':
+        raise ValueError('Unsupported desktop profile')
+    account = pwd.getpwnam(p['user'])
+    if os.geteuid() not in (0, account.pw_uid):
+        raise ValueError('Desktop manager must run as root or its configured user')
+    p['identity'] = (dict(user=account.pw_uid, group=account.pw_gid,
+                          extra_groups=os.getgrouplist(account.pw_name, account.pw_gid))
+                     if os.geteuid() == 0 else {})
+    p['control_gid'] = account.pw_gid
+    if not Path(p['runtime_directory']).is_absolute():
+        raise ValueError('Desktop runtime directory must be absolute')
+    for mode in ('native', 'steamvr'):
+        environment = p[mode]['environment']
+        if not isinstance(environment, dict) or any(not isinstance(v, str) or '\0' in v for v in environment.values()):
+            raise ValueError('Runtime environments require string values')
+        if not isinstance(p[mode]['units'], list) or any('/' in unit or not unit.endswith('.service') for unit in p[mode]['units']):
+            raise ValueError('Hardware owners must be explicit systemd services')
+    for child in p['native']['children']:
+        argv = child['argv']
+        if not argv or not Path(argv[0]).is_absolute() or any(not isinstance(a, str) or '\0' in a for a in argv):
+            raise ValueError('Native children require an absolute executable and argv')
+        if child.get('ready_socket') and not Path(child['ready_socket']).is_absolute():
+            raise ValueError('Readiness socket must be absolute')
+    if not p['native']['children'] or not p['native']['environment'].get('XR_RUNTIME_JSON'):
+        raise ValueError('Native desktop requires children and an explicit OpenXR runtime')
+    return p
+
+
+class DesktopSession:
+    def __init__(self, profile, directory):
+        self.profile = profile
+        self.directory = directory
+        self.children = []
+        self.native_units = []
+        self.steam_units = []
+        self.app = None
+        self.mode = 'stopped'
+        self.sequence = 0
+
+    def record(self, event, **fields):
+        self.sequence += 1
+        data = dict(sequence=self.sequence, mono_ns=time.monotonic_ns(), event=event, mode=self.mode, **fields)
+        print(json.dumps(data), flush=True)
+        state = self.directory / 'status.json'
+        temporary = self.directory / 'status.tmp'
+        temporary.write_text(json.dumps(data) + '\n')
+        temporary.replace(state)
+
+    def units_start(self, mode, owned):
+        for unit in self.profile[mode]['units']:
+            result = subprocess.run(['systemctl', 'is-active', '--quiet', unit])
+            if result.returncode not in (0, 3):
+                raise RuntimeError('Cannot determine unit state: ' + unit)
+            if result.returncode == 0:
+                raise RuntimeError('Hardware service already has an owner: ' + unit)
+            owned.append(unit)
+            subprocess.run(['systemctl', 'start', unit], check=True)
+
+    @staticmethod
+    def units_stop(owned):
+        while owned:
+            unit = owned[-1]
+            subprocess.run(['systemctl', 'stop', unit], check=True)
+            state = subprocess.check_output(['systemctl', 'show', unit, '-p', 'ActiveState', '--value'], text=True).strip()
+            if state not in ('inactive', 'failed'):
+                raise RuntimeError('Hardware service has not released ownership: ' + unit)
+            owned.pop()
+
+    def spawn(self, argv, mode, name):
+        env = dict(os.environ, **self.profile[mode]['environment'])
+        with (self.directory / (name + '.log')).open('ab') as log:
+            return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=log,
+                                    stderr=subprocess.STDOUT, start_new_session=True,
+                                    **self.profile['identity'])
+
+    def start_native(self):
+        self.units_start('native', self.native_units)
+        for i, child in enumerate(self.profile['native']['children']):
+            ready = Path(child['ready_socket']) if child.get('ready_socket') else None
+            if ready is not None and ready.exists():
+                raise RuntimeError('Native readiness socket already exists: ' + str(ready))
+            process = self.spawn(child['argv'], 'native', 'native-' + str(i))
+            self.children.append(process)
+            if ready is not None:
+                deadline = time.monotonic() + 30
+                while not ready.is_socket():
+                    self.check_native()
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError('Native component readiness: ' + child['argv'][0])
+                    time.sleep(0.05)
+        self.check_native()
+        self.mode = 'native'
+        self.record('native_ready', child_pids=[p.pid for p in self.children])
+
+    def check_native(self):
+        for process in self.children:
+            if process.poll() is not None:
+                raise RuntimeError(f'Native child {process.pid} exited {process.returncode}')
+
+    def stop_native(self):
+        # Clients drain before the Wayland service and Monado compositor. Each
+        # process is reaped before the next hardware owner can be started.
+        while self.children:
+            process = self.children[-1]
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGTERM)
+            result = process.wait(timeout=30)
+            self.children.pop()
+            try:
+                os.killpg(process.pid, 0)
+            except ProcessLookupError:
+                pass
+            else:
+                raise RuntimeError(f'Native child group {process.pid} still owns descendants')
+            if result not in (0, -signal.SIGTERM):
+                raise RuntimeError(f'Native child {process.pid} failed during exit: {result}')
+        self.units_stop(self.native_units)
+        self.mode = 'stopped'
+        self.record('native_released')
+
+    def launch(self, argv):
+        if self.mode != 'native':
+            raise ValueError('A SteamVR application already owns the session')
+        self.stop_native()
+        self.units_start('steamvr', self.steam_units)
+        self.app = self.spawn(argv, 'steamvr', 'steamvr-application')
+        self.mode = 'steamvr'
+        self.record('steamvr_application_started', pid=self.app.pid)
+
+    def poll(self):
+        if self.mode == 'native':
+            self.check_native()
+        elif self.mode == 'steamvr' and self.app.poll() is not None:
+            result = self.app.returncode
+            self.app = None
+            self.units_stop(self.steam_units)
+            self.mode = 'stopped'
+            self.record('steamvr_released', application_exit=result)
+            self.start_native()
+
+    def close(self):
+        if self.app is not None:
+            if self.app.poll() is None:
+                os.killpg(self.app.pid, signal.SIGTERM)
+            self.app.wait(timeout=30)
+            self.app = None
+        self.units_stop(self.steam_units)
+        self.stop_native()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--profile', required=True, type=Path)
+    args = parser.parse_args()
+    profile = read_profile(args.profile)
+    directory = Path(profile['runtime_directory'])
+    directory.mkdir(mode=0o750, parents=True, exist_ok=True)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ValueError('Desktop state directory must be owned by the manager')
+    os.chown(directory, -1, profile['control_gid'])
+    lock = (directory / 'owner.lock').open('w')
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    running = True
+
+    def stop(_signum, _frame):
+        nonlocal running
+        running = False
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    session = DesktopSession(profile, directory)
+    control = directory / 'control.sock'
+    # An existing endpoint is a real ownership conflict, including a stale one.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET | socket.SOCK_CLOEXEC) as server:
+        server.bind(str(control))
+        os.chown(control, -1, profile['control_gid'])
+        os.chmod(control, 0o660)
+        server.listen(4)
+        server.settimeout(0.1)
+        try:
+            session.start_native()
+            while running:
+                session.poll()
+                try:
+                    client, _ = server.accept()
+                except TimeoutError:
+                    continue
+                with client:
+                    client.settimeout(2)
+                    packet, _, flags, _ = client.recvmsg(65536)
+                    try:
+                        if flags & socket.MSG_TRUNC:
+                            raise ValueError('Desktop request exceeds packet limit')
+                        request = json.loads(packet)
+                        if request['op'] == 'launch':
+                            argv = request['argv']
+                            if not isinstance(argv, list) or not 1 <= len(argv) <= 128 or any(not isinstance(v, str) or '\0' in v for v in argv) or not Path(argv[0]).is_absolute():
+                                raise ValueError('Launch requires an absolute executable and bounded argv')
+                            session.launch(argv)
+                        elif request['op'] != 'status':
+                            raise ValueError('Unknown desktop command')
+                        response = dict(ok=True, mode=session.mode, sequence=session.sequence)
+                    except (ValueError, KeyError, TypeError) as error:
+                        response = dict(ok=False, error=str(error))
+                    client.send(json.dumps(response).encode())
+        finally:
+            session.close()
+            control.unlink()
+
+
+if __name__ == '__main__':
+    main()
