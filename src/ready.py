@@ -195,6 +195,11 @@ show_deadline = time.monotonic() + 45
 next_overlay_poll = 0
 show_requested = False
 scene_return = None
+required_children = {
+    'steam': ('server', 'activation', 'dashboard', 'steam'),
+    'command': ('server', 'activation', 'scene'),
+    'application': ('server', 'activation'),
+}[SCENE['mode']]
 while True:
     if (state / 'native-stop-requested').exists():
         stop_native_scene()
@@ -204,8 +209,7 @@ while True:
             print(json.dumps({'phase': 'scene_watch_closed'}), flush=True)
         time.sleep(0.2)
         continue
-    for name in (('server', 'activation', 'dashboard', 'steam') if SCENE['mode'] == 'steam'
-                 else ('server', 'activation', 'scene')):
+    for name in required_children:
         code = children[name].poll()
         if code is not None:
             (state / 'child-exit.json').write_text(json.dumps({'child': name, 'exit': code,
