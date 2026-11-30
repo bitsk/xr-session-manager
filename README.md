@@ -161,6 +161,11 @@ The native mode also provides ordered `children`, each with `argv`
 and an optional `ready_socket`. Put Monado first, then Shell, the Wayland
 service and scene clients. Set the native `XR_RUNTIME_JSON` explicitly.
 
+The hardware profile uses `scene.mode=application` for graphics-only SteamVR.
+The controller prepares its existing registry/settings and starts its Gamescope
+and runtime through the established launch entry. Its graphics service stops
+the runtime without stopping shared tracking.
+
 The controller creates `control.sock` in the state directory. Same-user clients
 send one bounded JSON packet over SOCK_SEQPACKET. `{"op":"status"}` returns
 its mode; `{"op":"launch","argv":["/usr/bin/openvr-application"]}` starts an

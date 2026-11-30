@@ -166,7 +166,7 @@ if SCENE['mode'] == 'steam':
     steam_env['PATH'] = str(client / 'steam-runtime-steamrt-arm64/bin') + ':' + env.get('PATH', '/usr/bin')
     steam = start('steam', [str(client / client_runtime / 'steam'), '-nobootstrapupdate',
                   '-skipinitialbootstrap', '-gamepadui', '-vrgamepadui'], steam_env, client)
-else:
+elif SCENE['mode'] == 'command':
     scene_env = dict(env)
     scene_env['VK_DRIVER_FILES'] = SYSTEM_ICD
     scene_env.pop('TU_A081_KMS_DEVICE', None)

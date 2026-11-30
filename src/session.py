@@ -250,10 +250,98 @@ LogRateLimitBurst=200
 ''')
 
 
+def prepare_steamvr_state(data, driver, directory, runtime_logs):
+    settings = json.loads(Path(PROFILE.get('steamvr_settings', '/opt/mix-steamvr/settings.json')).read_text())
+    settings['steamvr'].update(startMonitorFromAppLaunch=False, startCompositorFromAppLaunch=True,
+                               startDashboardFromAppLaunch=SCENE['mode'] == 'steam',
+                               startOverlayAppsFromDashboard=SCENE['mode'] == 'steam')
+    if SCENE['mode'] != 'steam':
+        settings['steamvr']['enableHomeApp'] = False
+    settings['dashboard'] = {key: SCENE['mode'] == 'steam' for key in
+        ('enableDashboard', 'allowSteamOverlays', 'allowVRGamepadUI', 'allowVRGamepadUIViaGamescope', 'expectSteam')}
+    if PROFILE.get('tracking_recovery_display_guard'):
+        # Keep truthful RotationOnly tracking flags; the supervised observer
+        # explicitly protects with black when orientation is unavailable.
+        settings['steamvr']['forceFadeOnBadTracking'] = False
+        settings['steamvr']['doNotFadeToGrid'] = False
+    settings.setdefault('power', {}).update(turnOffScreensTimeout=1800.0, pauseCompositorOnStandby=False)
+    (directory / 'config/steamvr.vrsettings').write_text(json.dumps(settings, indent=2) + '\n')
+    if ROOTFS == 'a081-openkylin-3.0-arm64' and settings['steamvr'].get('forcedDriver', 'monado') == 'monado':
+        # The MIX driver publishes universe 2 in gravity-aligned raw space.
+        # Seed both origins so SteamVR can publish the seated transform used by
+        # OpenXR LOCAL and LOCAL_FLOOR. Identity keeps the existing standing
+        # origin. The room's floor height and play area require calibration.
+        origin = {'translation': [0, 0, 0], 'yaw': 0}
+        chaperone = {
+            'jsonid': 'chaperone_info',
+            'version': 5,
+            'time': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+            'universes': [{'universeID': '2', 'seated': origin, 'standing': origin}],
+        }
+        (directory / 'config/chaperone_info.vrchap').write_text(json.dumps(chaperone, indent=2) + '\n')
+    paths = {'version': 1, 'jsonid': 'vrpathreg', 'runtime': [str(STEAMVR)],
+             'config': [str(directory / 'config')], 'log': [str(runtime_logs)],
+             'external_drivers': [driver['directory']]}
+    (directory / 'openvrpaths.vrpath').write_text(json.dumps(paths, indent=2) + '\n')
+
+
+def prepare_steamvr_graphics(data, unit):
+    cards = {p.name.split('-')[0] for p in Path('/sys/class/drm').glob('card[0-9]*-*')
+             if (p / 'status').exists() and (p / 'status').read_text().strip() == 'connected'}
+    if len(cards) != 1:
+        raise RuntimeError('Expected exactly one connected panel KMS card')
+    data['kms_device'] = '/dev/dri/' + cards.pop()
+    directory = Path(data['directory'])
+    logs = directory / 'logs'
+    data['runtime_log_directory'] = str(logs)
+    for name in ('config', 'logs'):
+        (directory / name).mkdir(mode=0o700, exist_ok=True)
+    prepare_steamvr_state(data, selected_driver(), directory, logs)
+    for path in directory.rglob('*'):
+        os.chown(path, UID, GID)
+    for name in ('display.json', 'children.json', 'shutdown.json'):
+        (directory / name).unlink(missing_ok=True)
+    save(data)
+    target = Path('/run/systemd/system') / unit
+    if target.exists() and not target.read_text().startswith(HEADER):
+        raise RuntimeError('Unrelated graphics unit already exists')
+    target.write_text(HEADER + f"""[Unit]
+Description=SteamVR graphics owned by the native desktop arbiter
+After=systemd-logind.service
+Requires=systemd-logind.service
+Conflicts=getty@tty7.service
+[Service]
+Type=simple
+User={USER}
+Group={GID}
+PAMName=login
+WorkingDirectory={SESSION_HOME}
+Environment=QIYU_VR_SESSION_PROFILE={PROFILE['_path']}
+Environment=XDG_SESSION_TYPE=wayland
+Environment=XDG_SESSION_CLASS=user
+Environment=XDG_SEAT=seat0
+Environment=XDG_VTNR=7
+ExecStartPre=+/usr/bin/chvt 7
+ExecStart=/usr/bin/python3 {PROGRAMS}/launch.py start
+ExecStop=/usr/bin/python3 {PROGRAMS}/launch.py shutdown
+StandardInput=tty
+TTYPath=/dev/tty7
+TTYReset=no
+TTYVHangup=no
+TTYVTDisallocate=no
+AmbientCapabilities=CAP_SYS_NICE
+LimitRTPRIO=95
+KillMode=mixed
+TimeoutStopSec=150
+Restart=no
+""")
+    run('systemctl', 'daemon-reload')
+
+
 def prepare_native_tracking(gain):
     """Prepare one shared tracker using the selected hardware profile."""
-    if active(TRACKING_UNIT) or active(UNIT):
-        raise RuntimeError('A graphics or tracking owner already exists')
+    if active(TRACKING_UNIT):
+        raise RuntimeError('A tracking owner already exists')
     trial = 'vr-shell-' + uuid.uuid4().hex
     CURRENT.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     raw = CURRENT.parent / (trial + '-tracking')
@@ -375,38 +463,7 @@ def start(seconds, gain, driver_directory=None, controller_plan=None, controller
     data['diagnostic_recording'] = diagnostic_recording()
     runtime_logs = Path('/run/xr-runtime-logs') / trial
     data['runtime_log_directory'] = str(runtime_logs)
-    settings = json.loads(Path(PROFILE.get('steamvr_settings', '/opt/mix-steamvr/settings.json')).read_text())
-    settings['steamvr'].update(startMonitorFromAppLaunch=False, startCompositorFromAppLaunch=True,
-                               startDashboardFromAppLaunch=SCENE['mode'] == 'steam',
-                               startOverlayAppsFromDashboard=SCENE['mode'] == 'steam')
-    if SCENE['mode'] == 'command':
-        settings['steamvr']['enableHomeApp'] = False
-    settings['dashboard'] = {key: SCENE['mode'] == 'steam' for key in
-        ('enableDashboard', 'allowSteamOverlays', 'allowVRGamepadUI', 'allowVRGamepadUIViaGamescope', 'expectSteam')}
-    if PROFILE.get('tracking_recovery_display_guard'):
-        # Keep truthful RotationOnly tracking flags; the supervised observer
-        # explicitly protects with black when orientation is unavailable.
-        settings['steamvr']['forceFadeOnBadTracking'] = False
-        settings['steamvr']['doNotFadeToGrid'] = False
-    settings.setdefault('power', {}).update(turnOffScreensTimeout=1800.0, pauseCompositorOnStandby=False)
-    (directory / 'config/steamvr.vrsettings').write_text(json.dumps(settings, indent=2) + '\n')
-    if ROOTFS == 'a081-openkylin-3.0-arm64' and settings['steamvr'].get('forcedDriver', 'monado') == 'monado':
-        # The MIX driver publishes universe 2 in gravity-aligned raw space.
-        # Seed both origins so SteamVR can publish the seated transform used by
-        # OpenXR LOCAL and LOCAL_FLOOR. Identity keeps the existing standing
-        # origin. The room's floor height and play area require calibration.
-        origin = {'translation': [0, 0, 0], 'yaw': 0}
-        chaperone = {
-            'jsonid': 'chaperone_info',
-            'version': 5,
-            'time': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-            'universes': [{'universeID': '2', 'seated': origin, 'standing': origin}],
-        }
-        (directory / 'config/chaperone_info.vrchap').write_text(json.dumps(chaperone, indent=2) + '\n')
-    paths = {'version': 1, 'jsonid': 'vrpathreg', 'runtime': [str(STEAMVR)],
-             'config': [str(directory / 'config')], 'log': [str(runtime_logs)],
-             'external_drivers': [driver['directory']]}
-    (directory / 'openvrpaths.vrpath').write_text(json.dumps(paths, indent=2) + '\n')
+    prepare_steamvr_state(data, driver, directory, runtime_logs)
     for path in directory.rglob('*'):
         os.chown(path, UID, GID)
     # Vendor APIs require writable log paths even when diagnostics are off.

@@ -106,8 +106,8 @@ def load(path):
     from runtime_passthrough import validate as validate_passthrough
     validate_passthrough(data)
     scene = data['scene']
-    if scene.get('mode') not in ('steam', 'command'):
-        raise ValueError('Scene mode must be steam or command')
+    if scene.get('mode') not in ('steam', 'command', 'application'):
+        raise ValueError('Scene mode must be steam, command or application')
     if type(scene.get('wait_for_first_tracking_packet', False)) is not bool:
         raise ValueError('First tracking packet gate must be an explicit boolean')
     if scene.get('wait_for_first_tracking_packet') and scene['mode'] != 'command':

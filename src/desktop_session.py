@@ -66,6 +66,8 @@ class DesktopSession:
             self.hardware = importlib.import_module('session')
             if profile['shared_units'] != [self.hardware.TRACKING_UNIT]:
                 raise ValueError('Shared units must match the selected tracking profile')
+            if self.hardware.SCENE['mode'] != 'application' or len(profile['steamvr']['units']) != 1:
+                raise ValueError('Shared tracking requires application scene mode and one SteamVR graphics service')
         self.profile = profile
         self.directory = directory
         self.children = []
@@ -196,7 +198,22 @@ class DesktopSession:
             raise ValueError('A SteamVR application already owns the session')
         self.stop_native()
         try:
+            if self.hardware is not None:
+                self.hardware.prepare_steamvr_graphics(self.hardware_data, self.profile['steamvr']['units'][0])
             self.units_start(self.profile['steamvr']['units'], self.steam_units)
+            if self.hardware is not None:
+                state = Path(self.hardware_data['directory'])
+                deadline = time.monotonic() + 35
+                while not (state / 'children.json').is_file():
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError('SteamVR graphics readiness')
+                    time.sleep(0.05)
+                environment = self.hardware.environment(self.hardware_data)
+                environment.update(json.loads((state / 'display.json').read_text()))
+                environment['VK_DRIVER_FILES'] = self.hardware.SYSTEM_ICD
+                environment.pop('TU_A081_KMS_DEVICE', None)
+                environment.update(self.profile['steamvr']['environment'])
+                self.profile['steamvr']['environment'] = environment
             self.app = self.spawn(argv, 'steamvr', 'steamvr-application')
         except (OSError, subprocess.SubprocessError) as error:
             self.units_stop(self.steam_units)
