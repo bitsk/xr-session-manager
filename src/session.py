@@ -291,7 +291,11 @@ def prepare_steamvr_graphics(data, unit):
     if len(cards) != 1:
         raise RuntimeError('Expected exactly one connected panel KMS card')
     data['kms_device'] = '/dev/dri/' + cards.pop()
-    directory = Path(data['directory'])
+    directory = CURRENT.parent / (data['trial'] + '-steam-' + uuid.uuid4().hex[:8])
+    directory.mkdir(mode=0o700)
+    os.chown(directory, UID, GID)
+    data['directory'] = str(directory)
+    data['graphics_runs'].append(str(directory))
     logs = directory / 'logs'
     data['runtime_log_directory'] = str(logs)
     for name in ('config', 'logs'):
@@ -354,7 +358,7 @@ def prepare_native_tracking(gain):
     data = {
         'trial': trial, 'directory': str(directory), 'unit': UNIT,
         'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
-        'seconds': 0, 'gain_v4l2': gain, 'tracking': 'qvr-pose',
+        'seconds': 0, 'gain_v4l2': gain, 'tracking': 'qvr-pose', 'graphics_runs':[],
         'raw': str(raw), 'raw_socket': str(raw / 'tracking.sock'),
         'public_socket': str(endpoint),
         'producer_done': str(CURRENT.parent / (trial + '-producer-done')),

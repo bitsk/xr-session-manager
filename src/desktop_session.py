@@ -117,8 +117,8 @@ class DesktopSession:
                 raise RuntimeError('Hardware service has not released ownership: ' + unit)
             owned.pop()
 
-    def spawn(self, argv, mode, name):
-        env = dict(os.environ, **self.profile[mode]['environment'])
+    def spawn(self, argv, environment, name):
+        env = dict(os.environ, **environment)
         with (self.directory / (name + '.log')).open('ab') as log:
             return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=log,
                                     stderr=subprocess.STDOUT, start_new_session=True,
@@ -130,7 +130,7 @@ class DesktopSession:
             ready = Path(child['ready_socket']) if child.get('ready_socket') else None
             if ready is not None and ready.exists():
                 raise RuntimeError('Native readiness socket already exists: ' + str(ready))
-            process = self.spawn(child['argv'], 'native', 'native-' + str(i))
+            process = self.spawn(child['argv'], self.profile['native']['environment'], 'native-' + str(i))
             self.children.append(process)
             if ready is not None:
                 deadline = time.monotonic() + 30
@@ -201,6 +201,7 @@ class DesktopSession:
             if self.hardware is not None:
                 self.hardware.prepare_steamvr_graphics(self.hardware_data, self.profile['steamvr']['units'][0])
             self.units_start(self.profile['steamvr']['units'], self.steam_units)
+            environment = self.profile['steamvr']['environment']
             if self.hardware is not None:
                 state = Path(self.hardware_data['directory'])
                 deadline = time.monotonic() + 35
@@ -213,8 +214,7 @@ class DesktopSession:
                 environment['VK_DRIVER_FILES'] = self.hardware.SYSTEM_ICD
                 environment.pop('TU_A081_KMS_DEVICE', None)
                 environment.update(self.profile['steamvr']['environment'])
-                self.profile['steamvr']['environment'] = environment
-            self.app = self.spawn(argv, 'steamvr', 'steamvr-application')
+            self.app = self.spawn(argv, environment, 'steamvr-application')
         except (OSError, subprocess.SubprocessError) as error:
             self.units_stop(self.steam_units)
             self.start_native()
