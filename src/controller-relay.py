@@ -44,12 +44,21 @@ def main():
     pending_path = directory / 'listening.sock'
     server = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET | socket.SOCK_CLOEXEC)
     selector = selectors.DefaultSelector()
-    clients = set()
+    clients = {}
     record = None
     packets = dropped_clients = rejected_clients = 0
     pending = bytearray()
     started = time.monotonic()
     cause = 'duration'
+
+    def close_client(client, reason, error_number=None):
+        pid, sent = clients.pop(client)
+        selector.unregister(client)
+        client.close()
+        print(json.dumps({'kind':'controller_relay_peer_closed', 'peer_pid':pid, 'reason':reason,
+                          'send_errno':error_number, 'sent_packets':sent,
+                          'monotonic_ns':time.monotonic_ns()}), flush=True)
+
     try:
         server.bind(str(pending_path))
         os.chown(pending_path, 0, account.pw_gid)
@@ -68,16 +77,19 @@ def main():
             for key, _ in selector.select(.1):
                 if key.data == 'accept':
                     client, _ = server.accept(); client.setblocking(False)
-                    _, uid, _ = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                    pid, uid, _ = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
                     if uid != account.pw_uid or len(clients) >= 4:
                         rejected_clients += 1; client.close(); continue
-                    clients.add(client); selector.register(client, selectors.EVENT_READ, 'client')
+                    clients[client] = [pid, 0]
+                    selector.register(client, selectors.EVENT_READ, 'client')
+                    print(json.dumps({'kind':'controller_relay_peer_connected', 'peer_pid':pid,
+                                      'monotonic_ns':time.monotonic_ns()}), flush=True)
                 elif key.data == 'client':
                     # Receivers may not issue producer commands. Any data or EOF
                     # closes only this receiver, without affecting the source.
                     client = key.fileobj
                     if client not in clients: continue
-                    selector.unregister(client); clients.remove(client); client.close()
+                    close_client(client, 'peer_readable')
                 else:
                     chunk = os.read(args.input_fd, 96 * 128)
                     if not chunk:
@@ -103,14 +115,21 @@ def main():
                         packets += 1
                         for client in tuple(clients):
                             try:
-                                if client.send(packet) != WIRE.size: raise OSError('short seqpacket')
-                            except OSError:
-                                selector.unregister(client); clients.remove(client); client.close(); dropped_clients += 1
+                                sent = client.send(packet)
+                            except OSError as error:
+                                close_client(client, 'send_error', error.errno)
+                                dropped_clients += 1
+                                continue
+                            if sent != WIRE.size:
+                                close_client(client, 'short_seqpacket')
+                                dropped_clients += 1
+                            else:
+                                clients[client][1] += 1
     except BaseException as error:
         cause = type(error).__name__ + ': ' + str(error)
         raise
     finally:
-        for client in clients: client.close()
+        for client in tuple(clients): close_client(client, cause)
         selector.close(); server.close()
         if record: record.close()
         path.unlink(missing_ok=True)
