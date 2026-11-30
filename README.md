@@ -152,7 +152,11 @@ Its `xr-native-desktop.v1` JSON profile specifies the graphics `user`, a private
 explicit `environment` and an ordered list of system `units` that own its
 hardware. A top-level `shared_units` list holds tracking for the lifetime of
 the parent session, across both graphics modes. It starts before either mode
-and stops after both have drained. Mode services must own graphics only.
+and stops after both have drained. Mode services must own graphics only. An optional `tracking_profile` points to
+the existing hardware profile with isolated unit names and runtime directory;
+`tracking_gain` selects its existing 16 or 64 camera preset. The parent prepares
+its state and pauses the registered SDSP consumers through the existing sensor
+ownership code, then restores their recorded state at final exit.
 The native mode also provides ordered `children`, each with `argv`
 and an optional `ready_socket`. Put Monado first, then Shell, the Wayland
 service and scene clients. Set the native `XR_RUNTIME_JSON` explicitly.

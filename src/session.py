@@ -226,6 +226,59 @@ def shutdown():
     run('runuser', '-u', USER, '--', 'python3', str(PROGRAMS / 'launch.py'), 'shutdown')
 
 
+def write_tracking_unit(seconds):
+    tracking_unit_path = Path('/run/systemd/system') / TRACKING_UNIT
+    if tracking_unit_path.exists() and not tracking_unit_path.read_text().startswith(HEADER):
+        raise RuntimeError('Unrelated tracking unit already exists')
+    tracking_unit_path.write_text(HEADER + f'''[Unit]
+Description=Real MIX QVR camera IMU producer and restricted relay
+
+[Service]
+Type=simple
+WorkingDirectory={PREFIX}
+Environment=QIYU_VR_SESSION_PROFILE={PROFILE.get('_path', '')}
+EnvironmentFile=-/etc/xr/recording.env
+ExecStart=/usr/bin/python3 {PROGRAMS}/tracking-supervisor.py
+KillMode=mixed
+TimeoutStopSec=95
+RuntimeMaxSec={seconds + 130 if seconds else 'infinity'}
+Restart=no
+StandardOutput=journal
+StandardError=journal
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=200
+''')
+
+
+def prepare_native_tracking(gain):
+    """Prepare one shared tracker using the selected hardware profile."""
+    if active(TRACKING_UNIT) or active(UNIT):
+        raise RuntimeError('A graphics or tracking owner already exists')
+    trial = 'vr-shell-' + uuid.uuid4().hex
+    CURRENT.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    raw = CURRENT.parent / (trial + '-tracking')
+    raw.mkdir(mode=0o700)
+    directory = CURRENT.parent / (trial + '-graphics')
+    directory.mkdir(mode=0o700)
+    os.chown(directory, UID, GID)
+    endpoint = CURRENT.parent / 'head-pose' / 'tracking.sock'
+    data = {
+        'trial': trial, 'directory': str(directory), 'unit': UNIT,
+        'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
+        'seconds': 0, 'gain_v4l2': gain, 'tracking': 'qvr-pose',
+        'raw': str(raw), 'raw_socket': str(raw / 'tracking.sock'),
+        'public_socket': str(endpoint),
+        'producer_done': str(CURRENT.parent / (trial + '-producer-done')),
+        'tracking_result': str(raw / 'tracking-result.json'),
+        'sdsp_listener': PROFILE['sdsp_listener'],
+        'diagnostic_recording': diagnostic_recording(),
+    }
+    save(data)
+    write_tracking_unit(0)
+    run('systemctl', 'daemon-reload')
+    return data
+
+
 def start(seconds, gain, driver_directory=None, controller_plan=None, controller_pose_socket=None, head_public_socket=None):
     if SCENE['mode'] == 'command':
         executable = Path(SCENE['argv'][0])
@@ -442,27 +495,7 @@ RuntimeMaxSec={seconds + 145 if seconds else 'infinity'}
 Restart=no
 InaccessiblePaths=/opt/steamvr/drivers/cv/bin/linuxarm64/libArcturusPerception.so
 ''')
-        tracking_unit_path = Path('/run/systemd/system') / TRACKING_UNIT
-        if tracking_unit_path.exists() and not tracking_unit_path.read_text().startswith(HEADER):
-            raise RuntimeError('Unrelated tracking unit already exists')
-        tracking_unit_path.write_text(HEADER + f'''[Unit]
-Description=Real MIX QVR camera IMU producer and restricted relay
-
-[Service]
-Type=simple
-WorkingDirectory={PREFIX}
-Environment=QIYU_VR_SESSION_PROFILE={PROFILE.get('_path', '')}
-EnvironmentFile=-/etc/xr/recording.env
-ExecStart=/usr/bin/python3 {PROGRAMS}/tracking-supervisor.py
-KillMode=mixed
-TimeoutStopSec=95
-RuntimeMaxSec={seconds + 130 if seconds else 'infinity'}
-Restart=no
-StandardOutput=journal
-StandardError=journal
-LogRateLimitIntervalSec=30s
-LogRateLimitBurst=200
-''')
+        write_tracking_unit(seconds)
         run('systemctl', 'daemon-reload')
         data['tracking_start_requested'] = True
         save(data)

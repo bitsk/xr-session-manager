@@ -3,6 +3,7 @@
 import argparse
 import ctypes
 import fcntl
+import importlib
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,8 @@ def read_profile(path):
     p = json.loads(path.read_text())
     if p['format'] != 'xr-native-desktop.v1':
         raise ValueError('Unsupported desktop profile')
+    if p.get('tracking_profile') and p['tracking_gain'] not in (16, 64):
+        raise ValueError('Tracking gain must use the existing camera presets 16 or 64')
     account = pwd.getpwnam(p['user'])
     if os.geteuid() not in (0, account.pw_uid):
         raise ValueError('Desktop manager must run as root or its configured user')
@@ -56,6 +59,13 @@ class DesktopSession:
         # Adopt orphaned application children so their process groups can drain.
         if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
             raise OSError(ctypes.get_errno(), 'enable session child reaping')
+        self.hardware = None
+        self.hardware_data = None
+        if profile.get('tracking_profile'):
+            os.environ['QIYU_VR_SESSION_PROFILE'] = profile['tracking_profile']
+            self.hardware = importlib.import_module('session')
+            if profile['shared_units'] != [self.hardware.TRACKING_UNIT]:
+                raise ValueError('Shared units must match the selected tracking profile')
         self.profile = profile
         self.directory = directory
         self.children = []
@@ -74,6 +84,16 @@ class DesktopSession:
         temporary = self.directory / 'status.tmp'
         temporary.write_text(json.dumps(data) + '\n')
         temporary.replace(state)
+
+    def prepare_tracking(self):
+        if self.hardware is not None:
+            self.hardware_data = self.hardware.prepare_native_tracking(self.profile['tracking_gain'])
+            self.profile['native']['environment']['A081_QVR_TRACKING_SOCKET'] = self.hardware_data['public_socket']
+            self.hardware.pause_sensor_consumers(
+                self.hardware_data, self.hardware.save,
+                self.hardware.PROFILE.get('sensor_consumers', []),
+                self.hardware_data['sdsp_listener'])
+            self.record('tracking_prepared', public_socket=self.hardware_data['public_socket'])
 
     def units_start(self, units, owned):
         for unit in units:
@@ -208,6 +228,10 @@ class DesktopSession:
         finally:
             if not self.children and not self.native_units:
                 self.units_stop(self.shared_units)
+                if self.hardware_data is not None:
+                    errors = self.hardware.restore_sensor_consumers(self.hardware_data, self.hardware.save)
+                    if errors:
+                        raise RuntimeError('Sensor service restoration failed: ' + ', '.join(errors))
 
 
 def main():
@@ -241,6 +265,7 @@ def main():
         server.listen(4)
         server.settimeout(0.1)
         try:
+            session.prepare_tracking()
             session.units_start(profile['shared_units'], session.shared_units)
             session.start_native()
             while running:
