@@ -14,8 +14,12 @@ def validate(profile):
     choice = profile.get('passthrough')
     if choice is None:
         return
-    if not isinstance(choice, dict) or set(choice) != {'config'}:
+    if not isinstance(choice, dict) or set(choice) - {'config', 'reader_gid'} or 'config' not in choice:
         raise ValueError('Passthrough requires an explicit calibration config')
+    if 'reader_gid' in choice:
+        gid = choice['reader_gid']
+        if type(gid) is not int or not 0 < gid < 0xffffffff:
+            raise ValueError('Passthrough reader group must be an explicit non-root GID')
     path = Path(choice['config'])
     if not path.is_absolute() or '..' in path.parts:
         raise ValueError('Passthrough calibration path must be absolute')
@@ -69,7 +73,8 @@ def producer_environment(profile):
         return {}
     validate(profile)
     config = json.loads(Path(profile['passthrough']['config']).read_text())
-    return {'A081_PASSTHROUGH': '1', 'A081_PASSTHROUGH_READER_GID': str(profile['gid']),
+    gid = profile['passthrough'].get('reader_gid', profile['gid'])
+    return {'A081_PASSTHROUGH': '1', 'A081_PASSTHROUGH_READER_GID': str(gid),
             'A081_PASSTHROUGH_SIZE': 'x'.join(map(str, config['source_size']))}
 
 

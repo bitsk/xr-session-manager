@@ -46,6 +46,8 @@ def read_profile(path):
         argv = child['argv']
         if not argv or not Path(argv[0]).is_absolute() or any(not isinstance(a, str) or '\0' in a for a in argv):
             raise ValueError('Native children require an absolute executable and argv')
+        if type(child.get('qsp1_reader', False)) is not bool:
+            raise ValueError('Native QSP1 reader must be an explicit boolean')
         if child.get('ready_socket') and not Path(child['ready_socket']).is_absolute():
             raise ValueError('Readiness socket must be absolute')
     if not p['native']['children']:
@@ -71,6 +73,17 @@ class DesktopSession:
             if self.hardware.SCENE['mode'] != 'application' or len(profile['steamvr']['units']) != 1:
                 raise ValueError('Shared tracking requires application scene mode and one SteamVR graphics service')
         self.profile = profile
+        self.qsp1_reader = None
+        readers = [i for i, child in enumerate(profile['native']['children']) if child.get('qsp1_reader')]
+        if readers:
+            if (len(readers) != 1 or profile['format'] != 'xr-direct-desktop.v1'
+                    or self.hardware is None or os.geteuid() != 0):
+                raise ValueError('QSP1 requires one direct compositor child of the system manager')
+            gid = self.hardware.PROFILE.get('passthrough', {}).get('reader_gid')
+            identity = profile['identity']
+            if gid is None or gid in identity['extra_groups']:
+                raise ValueError('QSP1 reader group must differ from every application group')
+            self.qsp1_reader = readers[0], dict(identity, group=gid)
         self.directory = directory
         self.children = []
         self.shared_units = []
@@ -119,14 +132,14 @@ class DesktopSession:
                 raise RuntimeError('Hardware service has not released ownership: ' + unit)
             owned.pop()
 
-    def spawn(self, argv, environment, name):
+    def spawn(self, argv, environment, name, identity):
         env = dict(os.environ, **environment)
         if self.hardware_data is not None:
             self.hardware.apply_controller_pose_environment(env, self.hardware_data)
         with (self.directory / (name + '.log')).open('ab') as log:
             return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=log,
                                     stderr=subprocess.STDOUT, start_new_session=True,
-                                    **self.profile['identity'])
+                                    **identity)
 
     def wait_controller_owner(self):
         if self.hardware_data is None or 'controller_pose_socket' not in self.hardware_data:
@@ -147,7 +160,11 @@ class DesktopSession:
             ready = Path(child['ready_socket']) if child.get('ready_socket') else None
             if ready is not None and ready.exists():
                 raise RuntimeError('Native readiness socket already exists: ' + str(ready))
-            process = self.spawn(child['argv'], self.profile['native']['environment'], 'native-' + str(i))
+            identity = self.profile['identity']
+            if self.qsp1_reader is not None and i == self.qsp1_reader[0]:
+                identity = self.qsp1_reader[1]
+            process = self.spawn(child['argv'], self.profile['native']['environment'],
+                                 'native-' + str(i), identity)
             self.children.append(process)
             if ready is not None:
                 deadline = time.monotonic() + 30
@@ -231,7 +248,7 @@ class DesktopSession:
                 environment['VK_DRIVER_FILES'] = self.hardware.SYSTEM_ICD
                 environment.pop('TU_A081_KMS_DEVICE', None)
                 environment.update(self.profile['steamvr']['environment'])
-            self.app = self.spawn(argv, environment, 'steamvr-application')
+            self.app = self.spawn(argv, environment, 'steamvr-application', self.profile['identity'])
         except (OSError, subprocess.SubprocessError) as error:
             self.units_stop(self.steam_units)
             self.start_native()
