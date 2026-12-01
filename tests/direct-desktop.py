@@ -55,6 +55,8 @@ with tempfile.TemporaryDirectory(prefix='xr-direct-profile-') as tmp:
         (dict(profile, format='xr-native-desktop.v1'), 'XR_RUNTIME_JSON'),
         (dict(profile, native=dict(profile['native'], children=[])), 'graphics children'),
         (dict(profile, format='xr-unknown-desktop.v1'), 'Unsupported desktop profile'),
+        (dict(profile, native=dict(profile['native'], children=[dict(argv=[
+            *child, '--qsp1-config', str(root / 'camera.json')])])), 'QSP1 config'),
     ]:
         profile_path.write_text(json.dumps(invalid))
         profile_path.chmod(0o600)
@@ -84,4 +86,4 @@ with tempfile.TemporaryDirectory(prefix='xr-direct-profile-') as tmp:
         assert controller.returncode == 0
     assert not endpoint.exists() and not control.exists()
     assert all(not Path(f'/proc/{pid}').exists() for pid in restored)
-print('direct_desktop real_process_handoff=passed no_runtime_manifest=passed negative_profiles=3')
+print('direct_desktop real_process_handoff=passed no_runtime_manifest=passed negative_profiles=4')

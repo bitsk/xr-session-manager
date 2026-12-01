@@ -46,8 +46,9 @@ def read_profile(path):
         argv = child['argv']
         if not argv or not Path(argv[0]).is_absolute() or any(not isinstance(a, str) or '\0' in a for a in argv):
             raise ValueError('Native children require an absolute executable and argv')
-        if type(child.get('qsp1_reader', False)) is not bool:
-            raise ValueError('Native QSP1 reader must be an explicit boolean')
+        camera_reader = child.get('qsp1_reader', False)
+        if type(camera_reader) is not bool or camera_reader != ('--qsp1-config' in argv):
+            raise ValueError('A native child with a QSP1 config must declare its reader role')
         if child.get('ready_socket') and not Path(child['ready_socket']).is_absolute():
             raise ValueError('Readiness socket must be absolute')
     if not p['native']['children']:
