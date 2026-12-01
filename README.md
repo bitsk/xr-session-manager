@@ -147,7 +147,7 @@ runtime. The system service continues running the compositor and tracking.
 ## Native desktop and SteamVR application ownership
 
 The Lumen desktop entry is `xr-session desktop --profile /etc/xr/native-desktop.json`.
-Its `xr-native-desktop.v1` JSON profile specifies the graphics `user`, a private
+Both `xr-native-desktop.v1` and `xr-direct-desktop.v1` profiles specify the graphics `user`, a private
 `runtime_directory`, and `native` / `steamvr` objects. Each mode supplies an
 explicit `environment` and an ordered list of system `units` that own its
 hardware. A top-level `shared_units` list holds tracking for the lifetime of
@@ -158,8 +158,13 @@ the existing hardware profile with isolated unit names and runtime directory;
 its state and pauses the registered SDSP consumers through the existing sensor
 ownership code, then restores their recorded state at final exit.
 The native mode also provides ordered `children`, each with `argv`
-and an optional `ready_socket`. Put Monado first, then Shell, the Wayland
-service and scene clients. Set the native `XR_RUNTIME_JSON` explicitly.
+and an optional `ready_socket`. For `xr-native-desktop.v1`, put Monado first,
+then Shell, the Wayland service and scene clients. Set
+`native.environment.XR_RUNTIME_JSON` explicitly for this OpenXR path.
+For `xr-direct-desktop.v1`, put `xr-shell-direct` first with its desktop
+socket as the readiness endpoint, followed by Wayland and the scene clients.
+This process owns the display target and device connection in-process.
+Both profiles use the same tracking lease, control socket and SteamVR handoff.
 
 The hardware profile uses `scene.mode=application` for graphics-only SteamVR.
 The controller prepares its existing registry/settings and starts its Gamescope

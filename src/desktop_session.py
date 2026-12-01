@@ -20,7 +20,7 @@ def read_profile(path):
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
         raise ValueError('Desktop profile must be an owner-controlled regular file')
     p = json.loads(path.read_text())
-    if p['format'] != 'xr-native-desktop.v1':
+    if p['format'] not in ('xr-native-desktop.v1', 'xr-direct-desktop.v1'):
         raise ValueError('Unsupported desktop profile')
     if p.get('tracking_profile') and p['tracking_gain'] not in (16, 64):
         raise ValueError('Tracking gain must use the existing camera presets 16 or 64')
@@ -48,8 +48,10 @@ def read_profile(path):
             raise ValueError('Native children require an absolute executable and argv')
         if child.get('ready_socket') and not Path(child['ready_socket']).is_absolute():
             raise ValueError('Readiness socket must be absolute')
-    if not p['native']['children'] or not p['native']['environment'].get('XR_RUNTIME_JSON'):
-        raise ValueError('Native desktop requires children and an explicit OpenXR runtime')
+    if not p['native']['children']:
+        raise ValueError('Desktop requires ordered graphics children')
+    if p['format'] == 'xr-native-desktop.v1' and not p['native']['environment'].get('XR_RUNTIME_JSON'):
+        raise ValueError('OpenXR desktop requires an explicit XR_RUNTIME_JSON')
     return p
 
 
@@ -277,8 +279,12 @@ def main():
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
         raise ValueError('Desktop state directory must be owned by the manager')
     os.chown(directory, -1, profile['control_gid'])
-    lock = (directory / 'owner.lock').open('w')
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with (directory / 'owner.lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        serve(profile, directory)
+
+
+def serve(profile, directory):
     running = True
 
     def stop(_signum, _frame):
