@@ -1,0 +1,8 @@
+[Unit]
+Description=XR cognitive services
+
+[Slice]
+CPUQuota=150%
+CPUWeight=50
+MemoryHigh=384M
+TasksMax=64

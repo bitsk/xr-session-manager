@@ -1,0 +1,61 @@
+#!/usr/bin/python3
+"""Generate an isolated systemd unit profile from the online CPU capacities."""
+import argparse
+from pathlib import Path
+import re
+import shutil
+
+
+def cpu_groups(sys_cpu):
+    cpus = {}
+    for span in (sys_cpu / "online").read_text().strip().split(","):
+        endpoints = [int(v) for v in span.split("-")]
+        lo, hi = endpoints[0], endpoints[-1]
+        if len(endpoints) > 2 or lo < 0 or hi < lo:
+            raise ValueError("invalid online CPU range")
+        for i in range(lo, hi + 1):
+            cpus[i] = int((sys_cpu / f"cpu{i}/cpu_capacity").read_text())
+    floor = min(cpus.values())
+    if floor <= 0 or floor == max(cpus.values()):
+        raise ValueError("distinct performance and efficiency cores required")
+    return ([i for i in sorted(cpus) if cpus[i] > floor],
+            [i for i in sorted(cpus) if cpus[i] == floor])
+
+
+def generate(dest, units, private, groups, templates):
+    for unit in units:
+        if not re.fullmatch(r"[A-Za-z0-9_@.-]+\.service", unit) or unit.startswith("xr-cognitive"):
+            raise ValueError("invalid realtime service name")
+    for path in private:
+        if not re.fullmatch(r"/[A-Za-z0-9_./-]+", path) or ".." in Path(path).parts:
+            raise ValueError("invalid private path")
+    # Emit to a new directory. Callers publish only the completed profile.
+    dest.mkdir()
+    for name in ("xr-realtime.slice", "xr-cognitive.slice", "xr-cognitive@.service"):
+        shutil.copyfile(templates / name, dest / name)
+    def dropin(unit, name, contents):
+        directory = dest / (unit + ".d")
+        directory.mkdir()
+        (directory / name).write_text(contents)
+    for unit, cpus in zip(("xr-realtime.slice", "xr-cognitive.slice"), groups):
+        dropin(unit, "20-affinity.conf", "[Slice]\nAllowedCPUs=" + " ".join(map(str, cpus)) + "\n")
+    for unit in units:
+        dropin(unit, "20-xr-plane.conf", "[Service]\nSlice=xr-realtime.slice\n")
+    dropin("xr-cognitive@.service", "20-private.conf",
+           "[Service]\nInaccessiblePaths=" + " ".join(private) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--realtime-service", action="append", required=True)
+    parser.add_argument("--private-path", action="append", required=True,
+                        help="existing calibration or raw camera directory to mask")
+    args = parser.parse_args()
+    generate(args.output, args.realtime_service, args.private_path,
+             cpu_groups(Path("/sys/devices/system/cpu")),
+             Path("/usr/share/xr/session-manager/integration/xr-slices"))
+
+
+if __name__ == "__main__":
+    main()

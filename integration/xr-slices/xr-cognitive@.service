@@ -1,0 +1,21 @@
+[Unit]
+Description=XR cognitive worker %i
+
+[Service]
+Type=exec
+Slice=xr-cognitive.slice
+ExecStart=/usr/libexec/xr-cognitive/%i
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+InaccessiblePaths=/boot -/dev/disk -/dev/block -/run/qiyu-passthrough
+RuntimeDirectory=xr-cognitive-%i
+RuntimeDirectoryMode=0700
+KillMode=control-group
