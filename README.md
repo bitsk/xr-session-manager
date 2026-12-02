@@ -215,3 +215,7 @@ Install board-specific raw-camera and calibration path masks from
 isolation requires unprivileged user namespaces. Cross-manager CPU resource
 partitioning additionally requires the system manager to delegate the CPU
 controller and configure presentation affinity.
+
+The desktop control socket reports the current display mode and its installed alternatives in its existing status response. The optional `workbench_modes` profile object maps `desktop`, `direct` and `isolated` to administrator-installed profile files. Switching requires identical session identity, runtime directory, tracking configuration and SteamVR ownership. The supervisor drains the current native children before starting the selected profile and restores the previous native children if readiness fails. Only a supervisor explicitly started with `isolated_virtual_session: true` can select the isolated mode. Such a profile must omit hardware tracking and hardware service units.
+
+The settings broker reports available volume and backlight percentages under `levels`; `volume` and `brightness` actions return the observed hardware value after applying a change. Availability follows PipeWire and the kernel backlight provider.

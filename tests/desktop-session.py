@@ -66,6 +66,11 @@ with tempfile.TemporaryDirectory(prefix='xr-session-ipc-') as tmp:
     profile['runtime_directory'] = str(root)
     profile['native']['children'][0]['argv'][-1] = str(endpoint)
     profile['native']['children'][0]['ready_socket'] = str(endpoint)
+    direct = root / 'direct.json'
+    profile['workbench_modes'] = {'desktop': str(config), 'direct': str(direct), 'isolated': str(root/'forbidden')}
+    direct_profile = {**profile, 'format':'xr-direct-desktop.v1'}
+    direct.write_text(json.dumps(direct_profile))
+    direct.chmod(0o600)
     config.write_text(json.dumps(profile))
     config.chmod(0o600)
     with (root / 'controller.log').open('w') as log:
@@ -103,6 +108,16 @@ with tempfile.TemporaryDirectory(prefix='xr-session-ipc-') as tmp:
             while request(dict(op='status'))['mode'] != 'native':
                 assert process.poll() is None and time.monotonic() < deadline
                 time.sleep(0.01)
+            state = request(dict(op='status'))
+            assert state['display_modes'] == ['desktop', 'direct']
+            assert not request(dict(op='switch_display',mode='isolated'))['ok']
+            for mode in ('direct','desktop'):
+                changed = request(dict(op='switch_display',mode=mode))
+                assert changed['ok'] and changed['display_mode'] == mode and endpoint.is_socket()
+            direct_profile['native'] = {**direct_profile['native'], 'children':[dict(argv=['/usr/bin/false'],ready_socket=str(endpoint))]}
+            direct.write_text(json.dumps(direct_profile))
+            assert not request(dict(op='switch_display',mode='direct'))['ok']
+            assert request(dict(op='status'))['display_mode'] == 'desktop' and endpoint.is_socket()
             for cycle in range(5):
                 response = request(dict(op='launch', argv=['/usr/bin/true']))
                 assert response['ok'] and response['mode'] == 'steamvr'

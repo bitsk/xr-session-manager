@@ -62,6 +62,11 @@ def read_profile(path):
         raise ValueError('Desktop requires ordered graphics children')
     if p['format'] == 'xr-native-desktop.v1' and not p['native']['environment'].get('XR_RUNTIME_JSON'):
         raise ValueError('OpenXR desktop requires an explicit XR_RUNTIME_JSON')
+    modes = p.get('workbench_modes', {})
+    if not isinstance(modes, dict) or set(modes) - {'desktop', 'direct', 'isolated'}:
+        raise ValueError('Invalid session mode catalog')
+    if any(not isinstance(value, str) or not Path(value).is_absolute() for value in modes.values()):
+        raise ValueError('Session mode profiles require installed absolute paths')
     return p
 
 
@@ -81,17 +86,10 @@ class DesktopSession:
             if self.hardware.SCENE['mode'] != 'application' or len(profile['steamvr']['units']) != 1:
                 raise ValueError('Shared tracking requires application scene mode and one SteamVR graphics service')
         self.profile = profile
-        self.qsp1_reader = None
-        readers = [i for i, child in enumerate(profile['native']['children']) if child.get('qsp1_reader')]
-        if readers:
-            if (len(readers) != 1 or profile['format'] != 'xr-direct-desktop.v1'
-                    or self.hardware is None or os.geteuid() != 0):
-                raise ValueError('QSP1 requires one direct compositor child of the system manager')
-            gid = self.hardware.PROFILE.get('passthrough', {}).get('reader_gid')
-            identity = profile['identity']
-            if gid is None or gid in identity['extra_groups']:
-                raise ValueError('QSP1 reader group must differ from every application group')
-            self.qsp1_reader = readers[0], dict(identity, group=gid)
+        self.mode_catalog = profile.get('workbench_modes', {})
+        self.virtual_session = profile.get('isolated_virtual_session') is True
+        self.display_mode = self.profile_mode(profile)
+        self.qsp1_reader = self.reader_identity(profile)
         self.directory = directory
         self.children = []
         self.synapse_supervisor = None
@@ -149,6 +147,60 @@ class DesktopSession:
             return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=log,
                                     stderr=subprocess.STDOUT, start_new_session=True,
                                     pass_fds=pass_fds, **identity)
+
+    @staticmethod
+    def profile_mode(profile):
+        if profile.get('isolated_virtual_session') is True:
+            if profile.get('tracking_profile') or profile['shared_units'] or profile['native']['units']:
+                raise ValueError('A virtual debug profile cannot take production hardware services')
+            return 'isolated'
+        return 'direct' if profile['format'] == 'xr-direct-desktop.v1' else 'desktop'
+
+    def reader_identity(self, profile):
+        readers = [i for i, child in enumerate(profile['native']['children']) if child.get('qsp1_reader')]
+        if readers:
+            if (len(readers) != 1 or profile['format'] != 'xr-direct-desktop.v1'
+                    or self.hardware is None or os.geteuid() != 0):
+                raise ValueError('QSP1 requires one direct compositor child of the system manager')
+            gid = self.hardware.PROFILE.get('passthrough', {}).get('reader_gid')
+            identity = profile['identity']
+            if gid is None or gid in identity['extra_groups']:
+                raise ValueError('QSP1 reader group must differ from every application group')
+            return readers[0], dict(identity, group=gid)
+        return None
+
+    def available_display_modes(self):
+        return sorted({self.display_mode} | {name for name in self.mode_catalog
+                       if name != 'isolated' or self.virtual_session})
+
+    def switch_display(self, requested):
+        if requested == self.display_mode:
+            return
+        if self.mode != 'native' or requested not in self.available_display_modes():
+            raise ValueError('Mode unavailable in this session')
+        target = read_profile(Path(self.mode_catalog[requested]))
+        if self.profile_mode(target) != requested or any(
+                target.get(k) != self.profile.get(k) for k in
+                ('user', 'runtime_directory', 'tracking_profile', 'tracking_gain', 'shared_units', 'steamvr')):
+            raise ValueError('Mode profile ownership or graphics format differs')
+        reader = self.reader_identity(target)
+        old_profile, old_reader = self.profile, self.qsp1_reader
+        self.stop_native()
+        self.profile, self.qsp1_reader = target, reader
+        try:
+            self.start_native()
+        except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as error:
+            try:
+                self.stop_native()
+            except RuntimeError:
+                # A failed candidate can exit nonzero before its readiness socket.
+                # Restoration is safe only after every owner has actually drained.
+                if self.children or self.native_units or self.synapse_supervisor or self.mode != 'stopped':
+                    raise
+            self.profile, self.qsp1_reader = old_profile, old_reader
+            self.start_native()
+            raise ValueError('Display transition failed; original mode recovered') from error
+        self.display_mode = requested
 
     def start_synapse(self, compositor, environment):
         # The QSP1 display child can use a different primary group. Start the
@@ -407,9 +459,11 @@ def serve(profile, directory):
                             if not isinstance(argv, list) or not 1 <= len(argv) <= 128 or any(not isinstance(v, str) or '\0' in v for v in argv) or not Path(argv[0]).is_absolute():
                                 raise ValueError('Launch requires an absolute executable and bounded argv')
                             session.launch(argv)
+                        elif request['op'] == 'switch_display' and set(request) == {'op', 'mode'}:
+                            session.switch_display(request['mode'])
                         elif request['op'] != 'status':
                             raise ValueError('Unknown desktop command')
-                        response = dict(ok=True, mode=session.mode, sequence=session.sequence)
+                        response = dict(ok=True, mode=session.mode, sequence=session.sequence, display_mode=session.display_mode, display_modes=session.available_display_modes())
                     except (ValueError, KeyError, TypeError) as error:
                         response = dict(ok=False, error=str(error))
                     try:

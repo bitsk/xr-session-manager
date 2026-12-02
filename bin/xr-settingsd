@@ -68,6 +68,31 @@ def set_control(field, enable):
         raise ValueError('control readback failed')
 
 
+def read_level(field):
+    if field == 'volume':
+        match = re.fullmatch(r'Volume: ([0-9]+(?:\.[0-9]+)?)(?: \[MUTED\])?',
+                             run('wpctl', 'get-volume', '@DEFAULT_AUDIO_SINK@'))
+        if not match:
+            raise ValueError('unknown volume')
+        return round(100 * float(match[1]))
+    current = int(run('brightnessctl', '--class=backlight', 'get'))
+    maximum = int(run('brightnessctl', '--class=backlight', 'max'))
+    if maximum <= 0 or not 0 <= current <= maximum:
+        raise ValueError('unknown brightness')
+    return round(100 * current / maximum)
+
+
+def set_level(field, value):
+    if type(value) is not int or not (1 if field == 'brightness' else 0) <= value <= 100:
+        raise ValueError('invalid level')
+    read_level(field)
+    if field == 'volume':
+        run('wpctl', 'set-volume', '@DEFAULT_AUDIO_SINK@', str(value) + '%')
+    else:
+        run('brightnessctl', '--class=backlight', 'set', str(value) + '%')
+    return {'actual': read_level(field)}
+
+
 class Broker:
     def __init__(self, wm_socket, theme_dir):
         self.wm_socket, self.theme_dir = wm_socket, theme_dir
@@ -114,11 +139,15 @@ class Broker:
                     observed = query_control(field)
                     if type(observed) is bool:
                         controls[field] = observed
+            levels = {}
+            for field in ('volume', 'brightness'):
+                with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+                    levels[field] = read_level(field)
             snapshot_events = [[seq, outcome] for seq, outcome in state['snapshot_events'][-64:]
                                if type(seq) is int and outcome in
                                ('requested', 'cancelled', 'approved', 'delivered', 'disconnected')]
             data = dict(presets=state['presets'], skin=state['skin'], saved=self.saved(),
-                        active_theme=(theme.get('id') if theme else None), controls=controls,
+                        active_theme=(theme.get('id') if theme else None), controls=controls, levels=levels,
                         horizontal_fov_deg=state.get('horizontal_fov_deg'),
                         fullscreen_convergence=state['fullscreen_convergence'],
                         snapshot_access=state['snapshot_access'], snapshot_events=snapshot_events)
@@ -135,6 +164,8 @@ class Broker:
             with (self.theme_dir / (value + '.json')).open() as source:
                 theme = json.loads(source.read(MAX_PACKET + 1))
             self.wm('ApplySavedAether', theme)
+        elif action in ('volume', 'brightness'):
+            return set_level(action, value)
         elif action in LABELS:
             set_control(action, value)
         else:
