@@ -20,3 +20,10 @@ Depends: ${misc:Depends}, python3
 Description: Bounded opt-in diagnostic stream helpers
  Generic pipe drains with logging disabled by default, bounded rotation,
  disk reserve checks and native child-reaper compatible lifecycle.
+
+Package: xr-lumen-session
+Architecture: all
+Depends: ${misc:Depends}, python3, systemd, xr-shell
+Suggests: xr-agent-dsh, xr-agxrui-bridge, network-manager, bluez, wireplumber, power-profiles-daemon
+Description: Generic Lumen settings and cognitive session units
+ Provides the settings broker and isolated socket-activated workers.

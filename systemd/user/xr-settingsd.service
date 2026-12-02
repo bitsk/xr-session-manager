@@ -1,0 +1,14 @@
+[Unit]
+Description=Spatial session settings broker
+Requires=xr-settingsd.socket
+After=xr-settingsd.socket
+PartOf=graphical-session.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/xr-settingsd
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+UMask=0077

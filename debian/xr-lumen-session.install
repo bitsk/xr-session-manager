@@ -1,0 +1,4 @@
+bin/xr-settingsd usr/bin/
+bin/xr-dsh-request usr/libexec/xr-session/
+systemd/user/* usr/lib/systemd/user/
+integration/xr-slices/xr-cognitive.slice usr/lib/systemd/user/

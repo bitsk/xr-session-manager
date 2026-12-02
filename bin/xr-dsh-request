@@ -1,0 +1,37 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""One newline-delimited user prompt per private connection and disposable profile."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+def main():
+    line = sys.stdin.buffer.readline(8193)
+    if len(line) > 8192 or not line.endswith(b'\n'):
+        raise ValueError('invalid prompt')
+    request = json.loads(line)
+    if not isinstance(request, dict) or set(request) != {'prompt'} or not isinstance(request['prompt'], str):
+        raise ValueError('invalid prompt')
+    if not request['prompt'].strip() or '\0' in request['prompt']:
+        raise ValueError('invalid prompt')
+    scratch = Path(os.environ['RUNTIME_DIRECTORY'])
+    profile = scratch/'profile'
+    key_path = Path(os.environ['CREDENTIALS_DIRECTORY'])/'deepseek.key'
+    with key_path.open() as source:
+        key = source.read(8193).strip()
+    if not key or len(key) > 8192:
+        raise ValueError('missing credential')
+    subprocess.run(['/usr/bin/node', '/usr/share/xr-agent-dsh/tools/prepare-profile.mjs', str(profile)],
+                   check=True, stdout=subprocess.DEVNULL)
+    os.chdir(scratch)
+    os.environ.update(HOME=str(scratch), DSH_HOME=str(profile), DEEPSEEK_API_KEY=key)
+    os.execv('/usr/bin/dsh', ['dsh','--profile','xros','--','--json',request['prompt']])
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+        print(json.dumps({'ok': False, 'error': 'request unavailable'}))
+        sys.exit(1)

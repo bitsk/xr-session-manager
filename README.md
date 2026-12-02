@@ -183,3 +183,27 @@ transaction and preserve their failure status in the service log.
 Use a separate profile and system service for qualification. Profile installation
 has no activation side effects. Evidence must include physical DRM ownership,
 tracking ownership and five actual application round trips on the target.
+
+## Lumen session units
+
+The generic `xr-lumen-session` package supplies the user settings socket,
+`xr-settingsd`, the cognitive slice and its two socket-activated workers.
+The graphical session can start `xr-cognitive.target` after the desktop accepts
+component connections. Stopping the target closes its listeners and workers.
+`xr-settingsd.socket` serves the independent settings applet. Its responses
+contain observed controls and a bounded snapshot ledger from the WM.
+
+A client sends one UTF-8 JSON line with a `prompt` string to the private
+`xr-cognitive/xr-agent-dsh.sock` stream socket in the user runtime directory.
+The worker needs the managed profile, DSH executable and systemd credential
+`deepseek.key`. Supply it at activation through the service manager's credential
+mechanism. The worker uses a per-connection runtime directory, passes the
+credential to the provider for that request, and exits when DSH finishes.
+The `xr-agxrui-bridge.sock` worker accepts the bridge's line-oriented agent
+protocol. Both workers use the same session desktop and restricted slice.
+
+Install board-specific raw-camera and calibration path masks from
+`xr-slice-profile` in the same manager as the workers. User-manager filesystem
+isolation requires unprivileged user namespaces. Cross-manager CPU resource
+partitioning additionally requires the system manager to delegate the CPU
+controller and configure presentation affinity.

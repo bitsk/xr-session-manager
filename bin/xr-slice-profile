@@ -41,8 +41,9 @@ def generate(dest, units, private, groups, templates):
         dropin(unit, "20-affinity.conf", "[Slice]\nAllowedCPUs=" + " ".join(map(str, cpus)) + "\n")
     for unit in units:
         dropin(unit, "20-xr-plane.conf", "[Service]\nSlice=xr-realtime.slice\n")
-    dropin("xr-cognitive@.service", "20-private.conf",
-           "[Service]\nInaccessiblePaths=" + " ".join(private) + "\n")
+    for worker in ("xr-cognitive@.service", "xr-agent-dsh@.service", "xr-agxrui-bridge@.service"):
+        dropin(worker, "20-private.conf",
+               "[Service]\nInaccessiblePaths=" + " ".join(private) + "\n")
 
 
 def main():

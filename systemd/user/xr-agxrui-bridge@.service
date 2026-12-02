@@ -1,0 +1,23 @@
+[Unit]
+Description=Isolated spatial bridge connection
+PartOf=xr-cognitive.target
+
+[Service]
+Slice=xr-cognitive.slice
+ExecStart=/usr/bin/xr-agxrui-bridge agent %t/xr-desktop/shell.sock
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=%t/xr-desktop
+ProtectControlGroups=yes
+ProtectProc=invisible
+InaccessiblePaths=-/var/lib/xr-device-io -/var/lib/xr/calibration -/run/xr-hand-tracking -/run/xr-device-io -/run/mix-camera-preview -/run/qiyu-passthrough -/mnt/vendor/persist
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+KillMode=control-group

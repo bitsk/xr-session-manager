@@ -1,3 +1,9 @@
+xr-session-manager (0.3.33+lumen5) unstable; urgency=medium
+
+  * Package the generic spatial settings broker and isolated cognitive workers.
+
+ -- openKylin XR SIG <xr@lists.openkylin.top>  Wed, 02 Dec 2026 11:53:52 +0800
+
 xr-session-manager (0.3.33+lumen4) unstable; urgency=medium
 
   * Record peer-specific controller relay disconnect causes and delivery counts.

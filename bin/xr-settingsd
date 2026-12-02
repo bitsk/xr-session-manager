@@ -1,0 +1,186 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Private, session-scoped settings broker. Only typed, allowlisted controls leave the socket."""
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import socket
+import struct
+import subprocess
+import tempfile
+
+MAX_PACKET = 65536
+SKINS = ('optical_crystal_core', 'origami_sky_bird', 'porcelain_spirit', 'light_only')
+THEME = re.compile(r'aether\.[a-zA-Z0-9._-]{1,89}\Z')
+LABELS = {'wifi': '无线网络', 'bluetooth': '蓝牙', 'mute': '音频静音',
+          'power_saver': '节能模式', 'passthrough': '实景透视', 'double_tap': '双敲透视'}
+
+
+def run(*args):
+    return subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True,
+                          timeout=4, check=True, text=True,
+                          env={**os.environ, 'LC_ALL': 'C'}).stdout.strip()
+
+
+def query_control(field):
+    if field == 'wifi':
+        state = run('nmcli', '-t', 'radio', 'wifi')
+        if state in ('enabled', 'disabled'):
+            return state == 'enabled'
+    if field == 'bluetooth':
+        state = re.search(r'(?m)^\s*Powered: (yes|no)\s*$', run('bluetoothctl', 'show'))
+        if state:
+            return state[1] == 'yes'
+    if field == 'mute':
+        state = run('wpctl', 'get-volume', '@DEFAULT_AUDIO_SINK@')
+        if state.startswith('Volume: '):
+            return '[MUTED]' in state
+    if field == 'power_saver':
+        state = run('powerprofilesctl', 'get')
+        if state in ('power-saver', 'balanced', 'performance'):
+            return state == 'power-saver'
+    if field in ('passthrough', 'double_tap'):
+        state = json.loads(run('xr-session', 'controls', 'get'))
+        if state.get('session_active') and state['capabilities'].get(field):
+            return state['preferences'][field + '_enabled']
+    return None
+
+
+def set_control(field, enable):
+    if type(enable) is not bool or type(query_control(field)) is not bool:
+        raise ValueError('unavailable control')
+    value = 'on' if enable else 'off'
+    if field == 'wifi':
+        run('nmcli', 'radio', 'wifi', value)
+    elif field == 'bluetooth':
+        run('bluetoothctl', 'power', value)
+    elif field == 'mute':
+        run('wpctl', 'set-mute', '@DEFAULT_AUDIO_SINK@', '1' if enable else '0')
+    elif field == 'power_saver':
+        run('powerprofilesctl', 'set', 'power-saver' if enable else 'balanced')
+    else:
+        run('xr-session', 'controls', 'set', field + '_enabled', json.dumps(enable))
+    if query_control(field) != enable:
+        raise ValueError('control readback failed')
+
+
+class Broker:
+    def __init__(self, wm_socket, theme_dir):
+        self.wm_socket, self.theme_dir = wm_socket, theme_dir
+
+    def wm(self, kind, value=None):
+        packet = json.loads(run('xr-shellctl', '--socket', self.wm_socket,
+                                '--request', kind, '--payload', json.dumps(value)))
+        return packet['payload']
+
+    def saved(self):
+        if not self.theme_dir.exists():
+            return []
+        return sorted(p.stem for p in self.theme_dir.iterdir()
+                      if THEME.fullmatch(p.stem) and p.suffix == '.json'
+                      and p.is_file() and not p.is_symlink())[:32]
+
+    def save_current(self):
+        theme = self.wm('GetAetherTheme')
+        name = theme['id'] if theme['kind'] == 'generated' else 'aether.' + theme['id']
+        if not THEME.fullmatch(name):
+            raise ValueError('invalid theme')
+        self.theme_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if name not in self.saved() and len(self.saved()) >= 32:
+            raise ValueError('theme library full')
+        with tempfile.NamedTemporaryFile(dir=self.theme_dir, mode='w', delete=False) as out:
+            try:
+                json.dump(theme, out, allow_nan=False)
+                out.flush()
+                os.replace(out.name, self.theme_dir / (name + '.json'))
+            finally:
+                Path(out.name).unlink(missing_ok=True)
+
+    def dispatch(self, request):
+        if not isinstance(request, dict) or set(request) - {'action', 'value'}:
+            raise ValueError('invalid request')
+        action, value = request['action'], request.get('value')
+        if action == 'state':
+            state = self.wm('GetSpatialSettings')
+            # Never send arbitrary service metadata, configuration or environment to the UI.
+            theme = state['theme']
+            controls = {}
+            for field in LABELS:
+                with contextlib.suppress(OSError, ValueError, KeyError, subprocess.SubprocessError):
+                    observed = query_control(field)
+                    if type(observed) is bool:
+                        controls[field] = observed
+            snapshot_events = [[seq, outcome] for seq, outcome in state['snapshot_events'][-64:]
+                               if type(seq) is int and outcome in
+                               ('requested', 'cancelled', 'approved', 'delivered', 'disconnected')]
+            data = dict(presets=state['presets'], skin=state['skin'], saved=self.saved(),
+                        active_theme=(theme.get('id') if theme else None), controls=controls,
+                        horizontal_fov_deg=state.get('horizontal_fov_deg'),
+                        fullscreen_convergence=state['fullscreen_convergence'],
+                        snapshot_access=state['snapshot_access'], snapshot_events=snapshot_events)
+            return data
+        if action == 'preset' and isinstance(value, str) and value in self.wm('GetAetherPresets'):
+            self.wm('SetAetherPreset', value)
+        elif action == 'skin' and value in SKINS:
+            self.wm('CompanionSkin', {'skin': value})
+        elif action in ('convergence', 'snapshot_access') and type(value) is bool:
+            self.wm('SetCompanionConvergence' if action == 'convergence' else 'SetSnapshotAccess', value)
+        elif action == 'save' and value is None:
+            self.save_current()
+        elif action == 'restore' and value in self.saved():
+            with (self.theme_dir / (value + '.json')).open() as source:
+                theme = json.loads(source.read(MAX_PACKET + 1))
+            self.wm('ApplySavedAether', theme)
+        elif action in LABELS:
+            set_control(action, value)
+        else:
+            raise ValueError('unsupported setting')
+        return {}
+
+
+def main():
+    runtime = Path(os.environ['XDG_RUNTIME_DIR'])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--socket', type=Path, default=runtime/'xr-settings/control.sock')
+    parser.add_argument('--wm', type=Path, default=runtime/'xr-desktop/shell.sock')
+    args = parser.parse_args()
+    data = Path(os.environ.get('XDG_DATA_HOME') or Path.home()/'.local/share')
+    broker = Broker(args.wm, data/'xr/themes')
+    inherited = os.environ.get('LISTEN_PID') == str(os.getpid()) and os.environ.get('LISTEN_FDS') == '1'
+    def terminate(_signum, _frame):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, terminate)
+    with contextlib.ExitStack() as stack:
+        listener = stack.enter_context(socket.socket(fileno=3) if inherited else
+                                       socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET))
+        if not inherited:
+            args.socket.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            listener.bind(str(args.socket))
+            stack.callback(args.socket.unlink, missing_ok=True)
+            args.socket.chmod(0o600)
+            listener.listen(8)
+        while True:
+            peer, _ = listener.accept()
+            with peer:
+                peer.settimeout(2)
+                _, uid, _ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                if uid != os.getuid():
+                    continue
+                try:
+                    raw = peer.recv(MAX_PACKET + 1)
+                    if len(raw) > MAX_PACKET:
+                        raise ValueError('large request')
+                    response = {'ok': True, 'result': broker.dispatch(json.loads(raw))}
+                except (ValueError, TypeError, OSError, KeyError, subprocess.SubprocessError):
+                    response = {'ok': False, 'error': 'setting unavailable or rejected'}
+                with contextlib.suppress(OSError):
+                    peer.sendall(json.dumps(response, allow_nan=False).encode())
+
+
+if __name__ == '__main__':
+    main()

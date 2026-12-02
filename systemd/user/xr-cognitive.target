@@ -1,0 +1,5 @@
+[Unit]
+Description=Spatial cognitive session listeners
+PartOf=graphical-session.target
+Wants=xr-agent-dsh.socket xr-agxrui-bridge.socket
+After=xr-agent-dsh.socket xr-agxrui-bridge.socket

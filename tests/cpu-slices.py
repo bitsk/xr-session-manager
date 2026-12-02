@@ -28,6 +28,9 @@ class SliceProfile(unittest.TestCase):
             self.assertIn("Slice=xr-realtime.slice", (out / "xr-display.service.d/20-xr-plane.conf").read_text())
             self.assertIn("InaccessiblePaths=/run/xr/private",
                           (out / "xr-cognitive@.service.d/20-private.conf").read_text())
+            for worker in ("xr-agent-dsh@.service", "xr-agxrui-bridge@.service"):
+                self.assertIn("InaccessiblePaths=/run/xr/private",
+                              (out / (worker + ".d") / "20-private.conf").read_text())
             (root / "online").write_text("0-2")
             with self.assertRaisesRegex(ValueError, "distinct"):
                 PROFILE["cpu_groups"](root)

@@ -1,0 +1,11 @@
+[Unit]
+Description=Private connection to xr-agxrui-bridge
+PartOf=xr-cognitive.target
+
+[Socket]
+ListenStream=%t/xr-cognitive/xr-agxrui-bridge.sock
+SocketMode=0600
+DirectoryMode=0700
+Accept=yes
+MaxConnections=4
+RemoveOnStop=yes
