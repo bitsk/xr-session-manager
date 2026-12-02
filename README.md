@@ -164,6 +164,14 @@ then Shell, the Wayland service and scene clients. Set
 For `xr-direct-desktop.v1`, put `xr-shell-direct` first with its desktop
 socket as the readiness endpoint, followed by Wayland and the scene clients.
 This process owns the display target and device connection in-process.
+For a native `xr-shell` or `xr-shell-direct` child, the manager first starts
+its sibling `xr-synapse-session` with the ordinary session identity. A private
+descriptor handoff delivers the WM approval endpoint only to the display child.
+The broker, service adapters and other clients run without the QSP1 reader
+group. The broker can schedule an enrolled service when
+`native.synapse_units` contains a triple of realm name, exact service unit
+and enrolled peer fingerprint. A local Waydroid service uses `local` for
+the fingerprint.
 Both profiles use the same tracking lease, control socket and SteamVR handoff.
 
 The hardware profile uses `scene.mode=application` for graphics-only SteamVR.

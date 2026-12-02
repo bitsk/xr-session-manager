@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Own native desktop children and transfer their hardware lifetime to SteamVR."""
 import argparse
+import array
 import ctypes
 import fcntl
 import importlib
@@ -42,6 +43,10 @@ def read_profile(path):
             raise ValueError('Runtime environments require string values')
         if not isinstance(p[mode]['units'], list) or any('/' in unit or not unit.endswith('.service') for unit in p[mode]['units']):
             raise ValueError('Hardware owners must be explicit systemd services')
+    for binding in p['native'].get('synapse_units', []):
+        if (not isinstance(binding, list) or len(binding) != 3 or
+                not all(isinstance(field, str) and field and '\0' not in field for field in binding)):
+            raise ValueError('Synapse units require fixed realm, service and peer values')
     for child in p['native']['children']:
         argv = child['argv']
         if not argv or not Path(argv[0]).is_absolute() or any(not isinstance(a, str) or '\0' in a for a in argv):
@@ -51,6 +56,8 @@ def read_profile(path):
             raise ValueError('A native child with a QSP1 config must declare its reader role')
         if child.get('ready_socket') and not Path(child['ready_socket']).is_absolute():
             raise ValueError('Readiness socket must be absolute')
+    if sum(Path(c['argv'][0]).name in ('xr-shell', 'xr-shell-direct') for c in p['native']['children']) > 1:
+        raise ValueError('One native compositor owns the physical approval channel')
     if not p['native']['children']:
         raise ValueError('Desktop requires ordered graphics children')
     if p['format'] == 'xr-native-desktop.v1' and not p['native']['environment'].get('XR_RUNTIME_JSON'):
@@ -87,6 +94,7 @@ class DesktopSession:
             self.qsp1_reader = readers[0], dict(identity, group=gid)
         self.directory = directory
         self.children = []
+        self.synapse_supervisor = None
         self.shared_units = []
         self.native_units = []
         self.steam_units = []
@@ -133,14 +141,55 @@ class DesktopSession:
                 raise RuntimeError('Hardware service has not released ownership: ' + unit)
             owned.pop()
 
-    def spawn(self, argv, environment, name, identity):
+    def spawn(self, argv, environment, name, identity, pass_fds=()):
         env = dict(os.environ, **environment)
         if self.hardware_data is not None:
             self.hardware.apply_controller_pose_environment(env, self.hardware_data)
         with (self.directory / (name + '.log')).open('ab') as log:
             return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=log,
                                     stderr=subprocess.STDOUT, start_new_session=True,
-                                    **identity)
+                                    pass_fds=pass_fds, **identity)
+
+    def start_synapse(self, compositor, environment):
+        # The QSP1 display child can use a different primary group. Start the
+        # broker as the ordinary session identity and let it create the pair,
+        # so both SO_PEERCRED observations name that unprivileged user.
+        identity = self.profile['identity']
+        account = pwd.getpwnam(self.profile['user'])
+        runtime = environment.get('XDG_RUNTIME_DIR', '/run/user/' + str(account.pw_uid))
+        bindir = Path(compositor).parent
+        env = dict(XDG_RUNTIME_DIR=runtime, XROS_SYNAPSE_EXECUTABLE=str(bindir/'xr-synapse'))
+        for key in ('XROS_SYNAPSE_SOCKET', 'DBUS_SESSION_BUS_ADDRESS'):
+            if key in environment:
+                env[key] = environment[key]
+        manager, broker = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        try:
+            with broker, (self.directory/'synapse.log').open('ab') as log:
+                argv = [bindir/'xr-synapse-session', '--handoff-fd', str(broker.fileno())]
+                for binding in self.profile['native'].get('synapse_units', []):
+                    argv.extend(['--unit', *binding])
+                process = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=log,
+                                           stderr=subprocess.STDOUT, pass_fds=(broker.fileno(),),
+                                           start_new_session=True, **identity)
+                self.children.append(process)
+            manager.settimeout(5)
+            message, descriptors, flags, _ = manager.recvmsg(
+                16, socket.CMSG_SPACE(array.array('i').itemsize), socket.MSG_CMSG_CLOEXEC)
+            fds = []
+            for level, kind, data in descriptors:
+                if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
+                    values = array.array('i')
+                    values.frombytes(data)
+                    fds.extend(values)
+            if message != b'gate' or flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC) or len(fds) != 1:
+                for fd in fds:
+                    os.close(fd)
+                raise RuntimeError('Synapse did not supply one private approval channel')
+            self.synapse_supervisor = manager
+            return fds[0]
+        except BaseException:
+            manager.close()
+            raise
 
     def wait_controller_owner(self):
         if self.hardware_data is None or 'controller_pose_socket' not in self.hardware_data:
@@ -164,8 +213,16 @@ class DesktopSession:
             identity = self.profile['identity']
             if self.qsp1_reader is not None and i == self.qsp1_reader[0]:
                 identity = self.qsp1_reader[1]
-            process = self.spawn(child['argv'], self.profile['native']['environment'],
-                                 'native-' + str(i), identity)
+            environment = self.profile['native']['environment']
+            if Path(child['argv'][0]).name in ('xr-shell-direct', 'xr-shell'):
+                gate_fd = self.start_synapse(child['argv'][0], environment)
+                try:
+                    process = self.spawn(child['argv'], dict(environment, XR_SYNAPSE_GATE_FD=str(gate_fd)),
+                                         'native-' + str(i), identity, (gate_fd,))
+                finally:
+                    os.close(gate_fd)
+            else:
+                process = self.spawn(child['argv'], environment, 'native-' + str(i), identity)
             self.children.append(process)
             if ready is not None:
                 deadline = time.monotonic() + 30
@@ -222,6 +279,9 @@ class DesktopSession:
             self.children.pop()
             if result not in (0, -signal.SIGTERM):
                 errors.append(f'Native child {process.pid} failed during exit: {result}')
+        if self.synapse_supervisor is not None:
+            self.synapse_supervisor.close()
+            self.synapse_supervisor = None
         self.units_stop(self.native_units)
         self.mode = 'stopped'
         self.record('native_released')
