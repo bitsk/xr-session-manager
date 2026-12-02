@@ -1,3 +1,35 @@
+xr-session-manager (0.3.40+lumen1) unstable; urgency=medium
+
+  * Integrate native Lumen supervision with the shared camera exposure
+    and controller package contracts.
+
+ -- bits <bigbits@hackx.cc>  Wed, 02 Dec 2026 16:46:17 +0800
+
+xr-session-manager (0.3.40) unstable; urgency=medium
+
+  * Require packages that consume the selected short exposure settings.
+
+ -- bits <bigbits@hackx.cc>  Mon, 30 Nov 2026 16:50:38 +0800
+
+xr-session-manager (0.3.39) unstable; urgency=medium
+
+  * Pass selected short exposure controls to the shared camera owner.
+
+ -- bits <bigbits@hackx.cc>  Mon, 30 Nov 2026 16:43:17 +0800
+
+xr-session-manager (0.3.38) unstable; urgency=medium
+
+  * Start the shared CDSP root listener before loading controller models.
+  * Bound optional exit snapshots and check process-held FastRPC references.
+
+ -- bits <bigbits@hackx.cc>  Mon, 30 Nov 2026 15:35:09 +0800
+
+xr-session-manager (0.3.36) unstable; urgency=medium
+
+  * Reuse the SOF exposure schedule with sensor-master synchronization.
+
+ -- bits <bigbits@hackx.cc>  Mon, 30 Nov 2026 14:54:03 +0800
+
 xr-session-manager (0.3.33+lumen5) unstable; urgency=medium
 
   * Package the generic spatial settings broker and isolated cognitive workers.
