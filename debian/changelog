@@ -1,3 +1,9 @@
+xr-session-manager (0.3.42+lumen7) unstable; urgency=medium
+
+  * Release the userspace GPU floor independently of transient MSM boosts.
+
+ -- bits <bigbits@hackx.cc>  Thu, 03 Dec 2026 23:56:09 +0800
+
 xr-session-manager (0.3.42+lumen6) unstable; urgency=medium
 
   * Partition CPU capacities and own display clock floors during native scanout.

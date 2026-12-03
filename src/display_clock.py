@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Own the active scanout GPU minimum while a native KMS seat is displaying."""
-import json
 from pathlib import Path
 import time
 
@@ -30,11 +29,12 @@ class DisplayClock:
             and (connector / 'dpms').read_text().strip() == 'On'
             for connector in Path('/sys/class/drm').glob(self.card + '-*'))
         if active and not self.applied:
-            previous = int(self.minimum.read_text())
+            # min_freq reads all PM QoS votes, including temporary MSM boosts.
+            # This board profile owns the userspace vote. Release it with zero.
             temp = self.state.with_suffix('.tmp')
-            temp.write_text(json.dumps([str(self.minimum), previous]))
+            temp.write_text(str(self.minimum))
             temp.replace(self.state)
-            self.minimum.write_text(str(max(self.floor, previous)))
+            self.minimum.write_text(str(self.floor))
             self.applied = True
         elif not active and self.applied:
             restore(self.state)
@@ -43,8 +43,7 @@ class DisplayClock:
 
 def restore(state):
     if state.exists():
-        path, previous = json.loads(state.read_text())
-        Path(path).write_text(str(previous))
+        Path(state.read_text()).write_text('0')
         state.unlink()
 
 
