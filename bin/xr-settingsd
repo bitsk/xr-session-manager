@@ -112,12 +112,12 @@ class Controllers:
         return value
 
     @staticmethod
-    def radio(path, command):
+    def radio(path, command, stamp=None):
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
             client.settimeout(.3)
             client.bind('')
             client.connect(str(path))
-            client.send(f'{time.monotonic_ns()} {command}'.encode('ascii'))
+            client.send(f'{time.monotonic_ns() if stamp is None else stamp} {command}'.encode('ascii'))
             reply = json.loads(client.recv(512))
         if reply.get('ok') is not True:
             raise ValueError('radio rejected controller request')
@@ -211,10 +211,11 @@ class Controllers:
         elif op == 'vibrate':
             if not state['hands'][int(value=='right')]['link']:
                 raise ValueError('controller disconnected')
-            pulse = json.loads(run('xr-controller-haptic-check', value))
+            stamp = time.monotonic_ns()
+            self.radio(self.session, 'vibrate:' + value, stamp)
             for _ in range(12):
-                if self.radio(self.session, 'status')[int(value == 'right')]['haptic_ns'] == pulse['request_ns']:
-                    return {'duration_ms': pulse['duration_ms'], 'radio_transmitted': True}
+                if self.radio(self.session, 'status')[int(value == 'right')]['haptic_ns'] == stamp:
+                    return {'duration_ms': 20, 'radio_transmitted': True}
                 time.sleep(.02)
             raise ValueError('controller did not transmit pulse')
         else:
