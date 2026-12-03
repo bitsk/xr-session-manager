@@ -52,11 +52,11 @@ def main():
     cause = 'duration'
 
     def close_client(client, reason, error_number=None):
-        pid, sent = clients.pop(client)
+        pid, sent, skipped = clients.pop(client)
         selector.unregister(client)
         client.close()
         print(json.dumps({'kind':'controller_relay_peer_closed', 'peer_pid':pid, 'reason':reason,
-                          'send_errno':error_number, 'sent_packets':sent,
+                          'send_errno':error_number, 'sent_packets':sent, 'skipped_packets':skipped,
                           'monotonic_ns':time.monotonic_ns()}), flush=True)
 
     try:
@@ -80,7 +80,7 @@ def main():
                     pid, uid, _ = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
                     if uid != account.pw_uid or len(clients) >= 4:
                         rejected_clients += 1; client.close(); continue
-                    clients[client] = [pid, 0]
+                    clients[client] = [pid, 0, 0]
                     selector.register(client, selectors.EVENT_READ, 'client')
                     print(json.dumps({'kind':'controller_relay_peer_connected', 'peer_pid':pid,
                                       'monotonic_ns':time.monotonic_ns()}), flush=True)
@@ -116,6 +116,14 @@ def main():
                         for client in tuple(clients):
                             try:
                                 sent = client.send(packet)
+                            except BlockingIOError:
+                                # Pose samples expire. A full queue only skips this sample for this reader.
+                                state = clients[client]
+                                if state[2] == 0:
+                                    print(json.dumps({'kind':'controller_relay_peer_backpressure',
+                                                      'peer_pid':state[0]}), flush=True)
+                                state[2] += 1
+                                continue
                             except OSError as error:
                                 close_client(client, 'send_error', error.errno)
                                 dropped_clients += 1
