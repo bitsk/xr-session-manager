@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Own the active scanout GPU minimum while a native KMS seat is displaying."""
+import json
+from pathlib import Path
+import time
+
+
+class DisplayClock:
+    def __init__(self, card, state):
+        self.card = Path(card).resolve(strict=True).name
+        gpu = [path for device in Path('/sys/class/drm').glob('renderD*')
+               for path in (device / 'device/devfreq').glob('*')]
+        if len(gpu) != 1:
+            raise RuntimeError('Expected one render GPU with devfreq')
+        self.minimum = gpu[0] / 'min_freq'
+        frequencies = sorted(map(int, (gpu[0] / 'available_frequencies').read_text().split()))
+        self.floor = frequencies[len(frequencies) // 2]
+        self.state = state
+        self.applied = False
+        self.next_check = 0
+
+    def poll(self, native):
+        now = time.monotonic()
+        if native and now < self.next_check:
+            return
+        self.next_check = now + .5
+        active = native and any(
+            (connector / 'enabled').read_text().strip() == 'enabled'
+            and (connector / 'dpms').read_text().strip() == 'On'
+            for connector in Path('/sys/class/drm').glob(self.card + '-*'))
+        if active and not self.applied:
+            previous = int(self.minimum.read_text())
+            temp = self.state.with_suffix('.tmp')
+            temp.write_text(json.dumps([str(self.minimum), previous]))
+            temp.replace(self.state)
+            self.minimum.write_text(str(max(self.floor, previous)))
+            self.applied = True
+        elif not active and self.applied:
+            restore(self.state)
+            self.applied = False
+
+
+def restore(state):
+    if state.exists():
+        path, previous = json.loads(state.read_text())
+        Path(path).write_text(str(previous))
+        state.unlink()
+
+
+if __name__ == '__main__':
+    import sys
+    restore(Path(sys.argv[1]))

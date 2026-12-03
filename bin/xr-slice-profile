@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 import re
 import shutil
+import sys
 
 
 def cpu_groups(sys_cpu):
@@ -22,7 +23,7 @@ def cpu_groups(sys_cpu):
             [i for i in sorted(cpus) if cpus[i] == floor])
 
 
-def generate(dest, units, private, groups, templates):
+def generate(dest, units, private, groups, templates, system=False):
     for unit in units:
         if not re.fullmatch(r"[A-Za-z0-9_@.-]+\.service", unit) or unit.startswith("xr-cognitive"):
             raise ValueError("invalid realtime service name")
@@ -30,23 +31,33 @@ def generate(dest, units, private, groups, templates):
         if not re.fullmatch(r"/[A-Za-z0-9_./-]+", path) or ".." in Path(path).parts:
             raise ValueError("invalid private path")
     # Emit to a new directory. Callers publish only the completed profile.
-    dest.mkdir()
-    for name in ("xr-realtime.slice", "xr-cognitive.slice", "xr-cognitive@.service"):
+    dest.mkdir(exist_ok=True)
+    for name in ("xr-realtime.slice", "xr-cognitive.slice", "xr-apps.slice", "xr-cognitive@.service"):
         shutil.copyfile(templates / name, dest / name)
     def dropin(unit, name, contents):
         directory = dest / (unit + ".d")
-        directory.mkdir()
+        directory.mkdir(exist_ok=True)
         (directory / name).write_text(contents)
-    for unit, cpus in zip(("xr-realtime.slice", "xr-cognitive.slice"), groups):
+    masks = {"xr-realtime.slice": groups[0], "xr-apps.slice": groups[1], "xr-cognitive.slice": groups[1]}
+    if system:
+        masks.update(dict.fromkeys(("system.slice", "user.slice", "machine.slice"), groups[1]))
+    for unit, cpus in masks.items():
         dropin(unit, "20-affinity.conf", "[Slice]\nAllowedCPUs=" + " ".join(map(str, cpus)) + "\n")
     for unit in units:
         dropin(unit, "20-xr-plane.conf", "[Service]\nSlice=xr-realtime.slice\n")
+    if not private:
+        return
     for worker in ("xr-cognitive@.service", "xr-agent-dsh@.service", "xr-agxrui-bridge@.service"):
         dropin(worker, "20-private.conf",
                "[Service]\nInaccessiblePaths=" + " ".join(private) + "\n")
 
 
 def main():
+    templates = Path("/usr/share/xr/session-manager/integration/xr-slices")
+    if Path(sys.argv[0]).parent.name == "system-generators":
+        if any(Path("/usr/share/xr/lumen").glob("*/desktop.json")):
+            generate(Path(sys.argv[1]), [], [], cpu_groups(Path("/sys/devices/system/cpu")), templates, system=True)
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--realtime-service", action="append", required=True)
@@ -55,7 +66,7 @@ def main():
     args = parser.parse_args()
     generate(args.output, args.realtime_service, args.private_path,
              cpu_groups(Path("/sys/devices/system/cpu")),
-             Path("/usr/share/xr/session-manager/integration/xr-slices"))
+             templates)
 
 
 if __name__ == "__main__":

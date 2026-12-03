@@ -16,6 +16,7 @@ import subprocess
 import time
 
 
+
 def read_profile(path):
     info = path.stat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
@@ -91,6 +92,15 @@ class DesktopSession:
         self.display_mode = self.profile_mode(profile)
         self.qsp1_reader = self.reader_identity(profile)
         self.directory = directory
+        self.realtime_desktop = profile.get('realtime_desktop', False)
+        self.clock = None
+        if self.realtime_desktop:
+            from display_clock import DisplayClock
+            self.clock = DisplayClock(profile['native']['environment']['TU_A081_KMS_DEVICE'],
+                                      directory / 'gpu-min.json')
+            self.owner_unit = Path(Path('/proc/self/cgroup').read_text().strip()).name
+            if not self.owner_unit.endswith('.service'):
+                raise ValueError('Realtime desktop requires a system service owner')
         self.children = []
         self.synapse_supervisor = None
         self.shared_units = []
@@ -139,10 +149,25 @@ class DesktopSession:
                 raise RuntimeError('Hardware service has not released ownership: ' + unit)
             owned.pop()
 
-    def spawn(self, argv, environment, name, identity, pass_fds=()):
+    def child_command(self, argv, identity, scan=False):
+        if not self.realtime_desktop:
+            return argv, identity
+        # Keep the process group, fd handoff and exact child PID across exec.
+        # Only the compositor retains SYS_NICE after changing uid.
+        prefix = [] if scan else [
+            '/usr/bin/systemd-run', '--scope', '--quiet', '--collect', '--slice=xr-apps.slice',
+            '--property=BindsTo=' + self.owner_unit, '--property=After=' + self.owner_unit,
+            '/usr/bin/prlimit', '--rtprio=0:0', '--memlock=8388608:8388608', '--']
+        caps = '-all,+sys_nice' if scan else '-all'
+        return [*prefix, '/usr/bin/setpriv', '--reuid', str(identity['user']),
+                '--regid', str(identity['group']), '--groups', ','.join(map(str, identity['extra_groups'])),
+                '--inh-caps=' + caps, '--ambient-caps=' + caps, '--', *argv], {}
+
+    def spawn(self, argv, environment, name, identity, pass_fds=(), scan=False):
         env = dict(os.environ, **environment)
         if self.hardware_data is not None:
             self.hardware.apply_controller_pose_environment(env, self.hardware_data)
+        argv, identity = self.child_command(argv, identity, scan)
         with (self.directory / (name + '.log')).open('ab') as log:
             return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=log,
                                     stderr=subprocess.STDOUT, start_new_session=True,
@@ -220,6 +245,7 @@ class DesktopSession:
                 argv = [bindir/'xr-synapse-session', '--handoff-fd', str(broker.fileno())]
                 for binding in self.profile['native'].get('synapse_units', []):
                     argv.extend(['--unit', *binding])
+                argv, identity = self.child_command(argv, identity)
                 process = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=log,
                                            stderr=subprocess.STDOUT, pass_fds=(broker.fileno(),),
                                            start_new_session=True, **identity)
@@ -270,7 +296,7 @@ class DesktopSession:
                 gate_fd = self.start_synapse(child['argv'][0], environment)
                 try:
                     process = self.spawn(child['argv'], dict(environment, XR_SYNAPSE_GATE_FD=str(gate_fd)),
-                                         'native-' + str(i), identity, (gate_fd,))
+                                         'native-' + str(i), identity, (gate_fd,), scan=True)
                 finally:
                     os.close(gate_fd)
             else:
@@ -323,6 +349,8 @@ class DesktopSession:
         return result
 
     def stop_native(self):
+        if self.clock:
+            self.clock.poll(False)
         # Clients drain before the window service and Monado compositor.
         errors = []
         while self.children:
@@ -370,6 +398,8 @@ class DesktopSession:
         self.record('steamvr_application_started', pid=self.app.pid)
 
     def poll(self):
+        if self.clock:
+            self.clock.poll(self.mode == 'native')
         if self.mode == 'native':
             self.check_native()
         elif self.mode == 'steamvr' and self.app.poll() is not None:

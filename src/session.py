@@ -235,6 +235,10 @@ Description=Real MIX QVR camera IMU producer and restricted relay
 
 [Service]
 Type=simple
+Slice=xr-realtime.slice
+LimitRTPRIO=95
+LimitMEMLOCK=infinity
+AmbientCapabilities=CAP_SYS_NICE
 WorkingDirectory={PREFIX}
 Environment=QIYU_VR_SESSION_PROFILE={PROFILE.get('_path', '')}
 EnvironmentFile=-/etc/xr/recording.env
