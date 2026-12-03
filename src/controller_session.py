@@ -182,7 +182,7 @@ class ControllerSession:
     def spawn(self, name, argv, pass_fds=()):
         command = ['python3', str(Path(__file__).resolve().parent / 'bounded_run.py'),
                    '--log', str(Path(self.data['raw']) / ('controller-' + name + '.log'))]
-        if name == 'sdk' and self.transport['type'] == 'nordic-spi':
+        if name == 'sdk':
             command += ['--controller-status', str(Path(self.data['controller_pose_socket']).with_name('sdk-status.json'))]
         for fd in pass_fds: command += ['--pass-fd', str(fd)]
         process = subprocess.Popen(command + ['--', *argv], pass_fds=pass_fds, start_new_session=True)
@@ -299,8 +299,9 @@ class ControllerSession:
             raise TimeoutError('Controller SDK/relay socket readiness')
         if self.plan.get('radio_argv'):
             radio = self.plan['radio_argv']
-            if self.transport['type'] == 'nordic-spi' and radio[0] == '/usr/bin/xr-controller-radio':
-                # Only the existing Nordic owner receives commands. Pose clients remain read-only.
+            if (self.transport['type'], radio[0]) in (('uart', '/usr/bin/xr-controller-uart'),
+                                                       ('nordic-spi', '/usr/bin/xr-controller-radio')):
+                # Only the existing radio owner receives commands. Pose clients remain read-only.
                 with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK) as haptic:
                     haptic.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
                     haptic_path = directory / 'haptic.sock'

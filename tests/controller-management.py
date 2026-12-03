@@ -20,9 +20,11 @@ class ControllerTests(unittest.TestCase):
         self.now = 100.
         self.bond = 0
         self.link = False
+        self.prefix = "a081"
+        self.shared = False
         self.calls = []
         for obj in (patch.dict(os.environ, XDG_RUNTIME_DIR=temp.name),
-                    patch.object(Path, 'glob', return_value=[self.path]),
+                    patch.object(Path, 'glob', side_effect=lambda pattern: [self.path] if pattern.startswith(self.prefix + '-') else []),
                     patch.object(Controllers, 'radio', side_effect=self.radio),
                     patch('time.monotonic', side_effect=lambda: self.now)):
             obj.start()
@@ -33,7 +35,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(path, self.path)
         if command != 'status':
             self.calls.append(command)
-        return [dict(bond=self.bond, fresh=True, percent=-1, searching=False)] * 2
+        return [dict(bond=self.bond, shared_pair=self.shared, fresh=True, percent=-1, searching=False)] * 2
 
     def probe(self, delta=0):
         self.now += delta
@@ -75,6 +77,18 @@ class ControllerTests(unittest.TestCase):
         self.assertFalse(self.probe()['auto_pair'])
         self.probe(4)
         self.assertFalse(self.calls)
+
+    def test_uart_shared_discovery_and_forget_guard(self):
+        self.prefix, self.shared, self.bond = 'xr-vr700', True, -1
+        self.assertTrue(self.probe()['shared_pair'])
+        self.probe(4)
+        self.assertFalse(self.calls)
+        self.manager.action('pair', 'both')
+        self.bond, self.link = 1, True
+        self.probe(1)
+        with self.assertRaises(ValueError):
+            self.manager.action('prepare_forget', 'right')
+        self.assertEqual(self.calls, ['pair:both'])
 
     def test_confirmation_side_expiry_and_replay(self):
         self.bond = 1

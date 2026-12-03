@@ -175,7 +175,8 @@ class Controllers:
 
     def probe(self, boot=False):
         enabled = self.automatic()
-        paths = list(Path('/run').glob('a081-controller-pose-*/management.sock'))
+        paths = [p for prefix in ('a081', 'xr-vr700')
+                 for p in Path('/run').glob(f'{prefix}-controller-pose-*/management.sock')]
         result = dict(available=False, auto_pair=enabled, hands=[])
         if len(paths) != 1:
             return result
@@ -203,7 +204,7 @@ class Controllers:
                 status = '休眠'
             elif link and s['ctrl_state'] == 5 and s['imu_fresh']:
                 status = '已连接'
-            elif link and s['ctrl_state'] == 5 and r['percent'] >= 0:
+            elif link and s['ctrl_state'] == 5 and (s.get('transport_fresh') or r['percent'] >= 0):
                 status = '已连接'
             elif paired is False:
                 status = '未配对'
@@ -215,6 +216,7 @@ class Controllers:
             result['hands'].append(dict(status=status, paired=paired, link=link, percent=level,
                                         ctrl_state=s['ctrl_state'], searching=r['searching']))
         result['available'] = True
+        result['shared_pair'] = radio[0].get('shared_pair', False)
         if boot and self.startup is not None and now-self.startup >= 3:
             hands = result['hands']
             if not enabled or any(h['link'] or h['paired'] is True or h['searching'] for h in hands) or now-self.startup >= 45:
@@ -250,6 +252,8 @@ class Controllers:
         if value not in ('left','right','both') or (value == 'both' and op != 'pair'):
             raise ValueError('invalid controller hand')
         if op == 'prepare_forget':
+            if state['shared_pair']:
+                raise ValueError('receiver does not support unpairing')
             if state['hands'][int(value=='right')]['paired'] is not True:
                 raise ValueError('controller is not paired')
             token = os.urandom(12).hex()
