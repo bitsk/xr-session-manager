@@ -79,6 +79,11 @@ class Agent(dbus.service.Object):
         self.check(sender, device)
         self.owner.prompt(str(device), '', ok, fail)
 
+    @dbus.service.method(AGENT, in_signature='os', out_signature='', async_callbacks=('ok', 'fail'), sender_keyword='sender')
+    def AuthorizeService(self, device, uuid, ok, fail, sender=None):
+        self.check(sender, device)
+        self.owner.prompt(str(device), '', ok, fail)
+
     @dbus.service.method(AGENT, in_signature='ouq', out_signature='', sender_keyword='sender')
     def DisplayPasskey(self, device, passkey, entered, sender=None):
         self.check(sender, device)
@@ -123,6 +128,7 @@ class Bluetooth:
             self.agent = Agent(self)
             self.bus.add_signal_receiver(self.changed, 'PropertiesChanged', PROPS, bus_name=BLUEZ, path_keyword='path')
             self.bus.add_signal_receiver(self.device_added, 'InterfacesAdded', 'org.freedesktop.DBus.ObjectManager', bus_name=BLUEZ)
+            self.bus.add_signal_receiver(self.removed, 'InterfacesRemoved', 'org.freedesktop.DBus.ObjectManager', bus_name=BLUEZ)
             self.bus.add_signal_receiver(self.owner_changed, 'NameOwnerChanged', 'org.freedesktop.DBus',
                                          bus_name='org.freedesktop.DBus', arg0=BLUEZ)
         self.service_owner = self.bus.get_name_owner(BLUEZ)
@@ -135,6 +141,14 @@ class Bluetooth:
         self.service_owner = str(new)
         self.audio_epoch += 1
         self.audio_device = None
+
+    def removed(self, path, interfaces):
+        if ADAPTER in interfaces and self.scan_path == path:
+            self.scanners.clear()
+            self.scan_path = None
+        if DEVICE in interfaces and self.audio_device == path:
+            self.audio_epoch += 1
+            self.audio_device = None
 
     def device_added(self, path, interfaces):
         if DEVICE in interfaces:
@@ -295,7 +309,7 @@ class Bluetooth:
             if op == 'pair' and not self.registered:
                 self.iface('/org/bluez', BLUEZ+'.AgentManager1').RegisterAgent(dbus.ObjectPath(AGENT_PATH), 'DisplayYesNo', timeout=3)
                 self.registered = True
-            ticket = (client, op, key)
+            ticket = (client, op, key, object())
             def finish(error=None):
                 if self.active == ticket:
                     self.reject()
@@ -304,15 +318,19 @@ class Bluetooth:
                         self.error = error.get_dbus_name()
             self.active = ticket
             handlers = dict(reply_handler=finish, error_handler=finish, timeout=60)
-            if op == 'pair':
-                self.pair_path = path
-                self.iface(path, DEVICE).Pair(**handlers)
-            elif op == 'trust':
-                self.iface(path, PROPS).Set(DEVICE, 'Trusted', dbus.Boolean(True, variant_level=1), **handlers)
-            elif op == 'forget':
-                self.iface(self.adapter, ADAPTER).RemoveDevice(dbus.ObjectPath(path), **handlers)
-            else:
-                getattr(self.iface(path, DEVICE), {'connect':'Connect','disconnect':'Disconnect'}[op])(**handlers)
+            try:
+                if op == 'pair':
+                    self.pair_path = path
+                    self.iface(path, DEVICE).Pair(**handlers)
+                elif op == 'trust':
+                    self.iface(path, PROPS).Set(DEVICE, 'Trusted', dbus.Boolean(True, variant_level=1), **handlers)
+                elif op == 'forget':
+                    self.iface(self.adapter, ADAPTER).RemoveDevice(dbus.ObjectPath(path), **handlers)
+                else:
+                    getattr(self.iface(path, DEVICE), {'connect':'Connect','disconnect':'Disconnect'}[op])(**handlers)
+            except dbus.DBusException as exc:
+                finish(exc)
+                raise
         else:
             raise ValueError('未知蓝牙操作')
         return {}

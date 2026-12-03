@@ -273,6 +273,10 @@ class Controllers:
         return {}
 
 
+class BluetoothRequestError(ValueError):
+    pass
+
+
 class Broker:
     def __init__(self, wm_socket, theme_dir):
         self.wm_socket, self.theme_dir = wm_socket, theme_dir
@@ -313,7 +317,10 @@ class Broker:
             raise ValueError('invalid request')
         action, value = request['action'], request.get('value')
         if action == 'bluetooth':
-            return self.bluetooth.dispatch(value)
+            try:
+                return self.bluetooth.dispatch(value)
+            except ValueError as exc:
+                raise BluetoothRequestError(str(exc)) from exc
         if action == 'remote_android' and (value is None or type(value) is bool):
             return remote_android(value)
         if action == 'remote_android' and isinstance(value, dict) and set(value) == {'page'} and type(value['page']) is int and 0 <= value['page'] < 128:
@@ -402,9 +409,9 @@ def main():
                     if len(raw) > MAX_PACKET:
                         raise ValueError('large request')
                     response = {'ok': True, 'result': broker.dispatch(json.loads(raw))}
-                except ValueError as exc:
+                except BluetoothRequestError as exc:
                     response = {'ok': False, 'error': str(exc)[:160]}
-                except (TypeError, OSError, KeyError, subprocess.SubprocessError):
+                except (ValueError, TypeError, OSError, KeyError, subprocess.SubprocessError):
                     response = {'ok': False, 'error': 'setting unavailable or rejected'}
                 with contextlib.suppress(OSError):
                     peer.sendall(json.dumps(response, allow_nan=False).encode())
