@@ -23,7 +23,7 @@ Description: Bounded opt-in diagnostic stream helpers
 
 Package: xr-lumen-session
 Architecture: all
-Depends: ${misc:Depends}, python3, systemd, xr-shell
+Depends: ${misc:Depends}, python3, python3-dbus, python3-gi, systemd, xr-shell
 Suggests: xr-agent-dsh, xr-agxrui-bridge, network-manager, bluez, wireplumber, power-profiles-daemon
 Description: Generic Lumen settings and cognitive session units
  Provides the settings broker and isolated socket-activated workers.

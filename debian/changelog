@@ -1,3 +1,9 @@
+xr-session-manager (0.3.42+lumen2) unstable; urgency=medium
+
+  * Manage BlueZ discovery, pairing and device state; select the connected Bluetooth audio sink.
+
+ -- bits <bigbits@hackx.cc>  Thu, 03 Dec 2026 21:14:17 +0800
+
 xr-session-manager (0.3.42+lumen1) unstable; urgency=medium
 
   * Publish fresh controller health and broker confirmed pairing operations.

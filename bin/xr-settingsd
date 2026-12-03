@@ -17,7 +17,7 @@ import time
 MAX_PACKET = 65536
 SKINS = ('optical_crystal_core', 'origami_sky_bird', 'porcelain_spirit', 'light_only')
 THEME = re.compile(r'aether\.[a-zA-Z0-9._-]{1,89}\Z')
-LABELS = {'wifi': '无线网络', 'bluetooth': '蓝牙', 'mute': '音频静音',
+LABELS = {'wifi': '无线网络', 'mute': '音频静音',
           'power_saver': '节能模式', 'passthrough': '实景透视', 'double_tap': '双敲透视'}
 
 
@@ -32,10 +32,6 @@ def query_control(field):
         state = run('nmcli', '-t', 'radio', 'wifi')
         if state in ('enabled', 'disabled'):
             return state == 'enabled'
-    if field == 'bluetooth':
-        state = re.search(r'(?m)^\s*Powered: (yes|no)\s*$', run('bluetoothctl', 'show'))
-        if state:
-            return state[1] == 'yes'
     if field == 'mute':
         state = run('wpctl', 'get-volume', '@DEFAULT_AUDIO_SINK@')
         if state.startswith('Volume: '):
@@ -57,8 +53,6 @@ def set_control(field, enable):
     value = 'on' if enable else 'off'
     if field == 'wifi':
         run('nmcli', 'radio', 'wifi', value)
-    elif field == 'bluetooth':
-        run('bluetoothctl', 'power', value)
     elif field == 'mute':
         run('wpctl', 'set-mute', '@DEFAULT_AUDIO_SINK@', '1' if enable else '0')
     elif field == 'power_saver':
@@ -283,6 +277,8 @@ class Broker:
     def __init__(self, wm_socket, theme_dir):
         self.wm_socket, self.theme_dir = wm_socket, theme_dir
         self.controllers = Controllers(theme_dir.parent)
+        from xr_lumen_bluetooth import Bluetooth
+        self.bluetooth = Bluetooth()
 
     def wm(self, kind, value=None):
         packet = json.loads(run('xr-shellctl', '--socket', self.wm_socket,
@@ -316,6 +312,8 @@ class Broker:
         if not isinstance(request, dict) or set(request) - {'action', 'value'}:
             raise ValueError('invalid request')
         action, value = request['action'], request.get('value')
+        if action == 'bluetooth':
+            return self.bluetooth.dispatch(value)
         if action == 'remote_android' and (value is None or type(value) is bool):
             return remote_android(value)
         if action == 'remote_android' and isinstance(value, dict) and set(value) == {'page'} and type(value['page']) is int and 0 <= value['page'] < 128:
@@ -404,7 +402,9 @@ def main():
                     if len(raw) > MAX_PACKET:
                         raise ValueError('large request')
                     response = {'ok': True, 'result': broker.dispatch(json.loads(raw))}
-                except (ValueError, TypeError, OSError, KeyError, subprocess.SubprocessError):
+                except ValueError as exc:
+                    response = {'ok': False, 'error': str(exc)[:160]}
+                except (TypeError, OSError, KeyError, subprocess.SubprocessError):
                     response = {'ok': False, 'error': 'setting unavailable or rejected'}
                 with contextlib.suppress(OSError):
                     peer.sendall(json.dumps(response, allow_nan=False).encode())
