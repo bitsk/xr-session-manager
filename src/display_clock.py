@@ -8,8 +8,9 @@ import time
 class DisplayClock:
     def __init__(self, card, state):
         self.card = Path(card).resolve(strict=True).name
-        gpu = [path for device in Path('/sys/class/drm').glob('renderD*')
-               for path in (device / 'device/devfreq').glob('*')]
+        gpu = [path for path in Path('/sys/class/devfreq').iterdir()
+               if (path / 'device/of_node/compatible').is_file() and
+               b'qcom,adreno' in (path / 'device/of_node/compatible').read_bytes().split(b'\0')]
         if len(gpu) != 1:
             raise RuntimeError('Expected one render GPU with devfreq')
         self.minimum = gpu[0] / 'min_freq'
