@@ -94,6 +94,62 @@ def set_level(field, value):
     return {'actual': read_level(field)}
 
 
+def remote_android(enable=None, page=0, visibility=None):
+    runtime = Path(os.environ['XDG_RUNTIME_DIR']) / 'xr-synapse'
+    capability = 'status' if enable is None else 'schedule'
+    def exchange(peer, message):
+        peer.sendall(json.dumps(message).encode())
+        reply = json.loads(peer.recv(MAX_PACKET))
+        if reply.get('ok') is not True:
+            raise ValueError('Synapse rejected request')
+        return reply
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+        peer.settimeout(1)
+        try:
+            peer.connect(str(runtime/'control.sock'))
+        except (FileNotFoundError, ConnectionRefusedError):
+            if enable is None:
+                return {'state': None, 'apps': []}
+            raise
+        exchange(peer, dict(op='hello', version=1, capabilities=[capability]))
+        if enable is not None:
+            return exchange(peer, dict(op='schedule', realm='cloud_android',
+                                       state='active' if enable else 'frozen'))
+        row = next(r for r in exchange(peer, dict(op='status'))['realms'] if r['realm'] == 'cloud_android')
+    entries = []
+    if row['state'] == 'active':
+        try:
+            entries = json.loads((runtime/'android-apps/apps.json').read_bytes())
+        except FileNotFoundError:
+            pass
+    path = Path(os.environ.get('XDG_DATA_HOME') or Path.home()/'.local/share')/'xr-synapse/hidden.json'
+    try:
+        hidden = set(json.loads(path.read_bytes()))
+    except FileNotFoundError:
+        hidden = set()
+    if visibility is not None:
+        package = visibility['package']
+        if type(visibility['visible']) is not bool or not any(app['package'] == package for app in entries):
+            raise ValueError('unknown remote application')
+        if visibility['visible']:
+            hidden.discard(package)
+        else:
+            hidden.add(package)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent,mode='w',delete=False) as f:
+            try:
+                json.dump(sorted(hidden), f)
+                f.flush()
+                os.replace(f.name, path)
+            finally:
+                Path(f.name).unlink(missing_ok=True)
+    entries.sort(key=lambda app: app['label'].casefold())
+    apps = [dict(package=app['package'],label=app['label'],visible=app['package'] not in hidden)
+            for app in entries[4*page:4*page+4]]
+    return {'state': row['state'], 'apps': apps, 'count': len(entries), 'notifications': row['notifications']}
+
+
 class Controllers:
     def __init__(self, data):
         self.preference = data / 'controllers.json'
@@ -260,6 +316,12 @@ class Broker:
         if not isinstance(request, dict) or set(request) - {'action', 'value'}:
             raise ValueError('invalid request')
         action, value = request['action'], request.get('value')
+        if action == 'remote_android' and (value is None or type(value) is bool):
+            return remote_android(value)
+        if action == 'remote_android' and isinstance(value, dict) and set(value) == {'page'} and type(value['page']) is int and 0 <= value['page'] < 128:
+            return remote_android(page=value['page'])
+        if action == 'remote_visibility' and isinstance(value, dict) and set(value) == {'package','visible'}:
+            return remote_android(visibility=value)
         if action in ('controllers', 'controller_startup') and value is None:
             return self.controllers.probe(boot=action == 'controller_startup')
         if action in ('auto_pair', 'pair', 'vibrate', 'prepare_forget', 'confirm_forget'):

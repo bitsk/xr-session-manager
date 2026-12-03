@@ -211,7 +211,7 @@ class DesktopSession:
         runtime = environment.get('XDG_RUNTIME_DIR', '/run/user/' + str(account.pw_uid))
         bindir = Path(compositor).parent
         env = dict(XDG_RUNTIME_DIR=runtime, XROS_SYNAPSE_EXECUTABLE=str(bindir/'xr-synapse'))
-        for key in ('XROS_SYNAPSE_SOCKET', 'DBUS_SESSION_BUS_ADDRESS'):
+        for key in ('XROS_SYNAPSE_SOCKET', 'DBUS_SESSION_BUS_ADDRESS', 'HOME', 'XDG_DATA_HOME', 'XROS_RVAB_CONFIG'):
             if key in environment:
                 env[key] = environment[key]
         manager, broker = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
