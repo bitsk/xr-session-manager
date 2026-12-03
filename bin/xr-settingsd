@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Private, session-scoped settings broker. Only typed, allowlisted controls leave the socket."""
 import argparse
+import dbus
 import contextlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import socket
 import struct
@@ -282,9 +284,13 @@ class BluetoothRequestError(ValueError):
 
 
 class Broker:
-    def __init__(self, wm_socket, theme_dir):
+    def __init__(self, wm_socket, theme_dir, wivrn_address=None):
         self.wm_socket, self.theme_dir = wm_socket, theme_dir
-        self.controllers = Controllers(theme_dir.parent)
+        from xr_lumen_wivrn import SERVICE, WiVRn
+        bus = dbus.bus.BusConnection(wivrn_address) if wivrn_address else (
+            dbus.SessionBus() if os.environ.get('DBUS_SESSION_BUS_ADDRESS') else None)
+        self.wivrn = WiVRn(bus) if bus and (wivrn_address or bus.name_has_owner(SERVICE)) else None
+        self.controllers = None if self.wivrn else Controllers(theme_dir.parent)
         from xr_lumen_bluetooth import Bluetooth
         self.bluetooth = Bluetooth()
 
@@ -316,10 +322,40 @@ class Broker:
             finally:
                 Path(out.name).unlink(missing_ok=True)
 
+    def wireless_audio(self):
+        sink = os.environ.get('PULSE_SINK', 'wivrn.sink')
+        outputs = json.loads(run('pactl', '-f', 'json', 'list', 'sinks'))
+        device = next((s for s in outputs if s['name'] == sink), None)
+        if device is None:
+            return {}
+        channels = [c['value'] for c in device['volume'].values()]
+        if not channels or type(device['mute']) is not bool:
+            raise ValueError('invalid wireless sink properties')
+        return {'volume': round(100 * sum(channels) / (65536 * len(channels))), 'mute': device['mute']}
+
     def dispatch(self, request):
         if not isinstance(request, dict) or set(request) - {'action', 'value'}:
             raise ValueError('invalid request')
         action, value = request['action'], request.get('value')
+        if self.wivrn and action in ('volume', 'mute'):
+            sink = os.environ.get('PULSE_SINK', 'wivrn.sink')
+            if action == 'mute' and type(value) is bool:
+                run('pactl', 'set-sink-mute', sink, '1' if value else '0')
+            elif action == 'volume' and type(value) is int and 0 <= value <= 100:
+                run('pactl', 'set-sink-volume', sink, str(value) + '%')
+            else:
+                raise ValueError('invalid audio setting')
+            observed = self.wireless_audio()
+            if observed[action] != value:
+                raise ValueError('wireless sink readback differs')
+            return {'actual': observed[action]}
+        if action.startswith('wivrn'):
+            if self.wivrn is None:
+                raise ValueError('WiVRn unavailable')
+            return self.wivrn.dispatch(action, value)
+        if self.wivrn and action in ('controllers', 'controller_startup', 'auto_pair', 'pair', 'vibrate',
+                                     'prepare_forget', 'confirm_forget', 'brightness', 'double_tap', 'passthrough'):
+            raise ValueError('unavailable on wireless headset')
         if action == 'bluetooth':
             try:
                 return self.bluetooth.dispatch(value)
@@ -340,23 +376,39 @@ class Broker:
             # Never send arbitrary service metadata, configuration or environment to the UI.
             theme = state['theme']
             controls = {}
-            for field in LABELS:
+            for field in (('wifi',) if self.wivrn else LABELS):
                 with contextlib.suppress(OSError, ValueError, KeyError, subprocess.SubprocessError):
                     observed = query_control(field)
                     if type(observed) is bool:
                         controls[field] = observed
             levels = {}
-            for field in ('volume', 'brightness'):
+            for field in (() if self.wivrn else ('volume', 'brightness')):
                 with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
                     levels[field] = read_level(field)
             snapshot_events = [[seq, outcome] for seq, outcome in state['snapshot_events'][-64:]
                                if type(seq) is int and outcome in
                                ('requested', 'cancelled', 'approved', 'delivered', 'disconnected')]
-            data = dict(controllers=self.controllers.probe(), presets=state['presets'], skin=state['skin'], saved=self.saved(),
+            data = dict(presets=state['presets'], skin=state['skin'], saved=self.saved(),
                         active_theme=(theme.get('id') if theme else None), controls=controls, levels=levels,
+                        device_capability_profile=state.get('device_capability_profile'),
                         horizontal_fov_deg=state.get('horizontal_fov_deg'),
                         fullscreen_convergence=state['fullscreen_convergence'],
                         snapshot_access=state['snapshot_access'], snapshot_events=snapshot_events)
+            if self.wivrn:
+                # PipeWire may not have created the stream nodes yet.
+                if shutil.which('pactl'):
+                    try:
+                        audio = self.wireless_audio()
+                    except subprocess.CalledProcessError as exc:
+                        data['audio_error'] = exc.stderr.strip()
+                    except subprocess.TimeoutExpired:
+                        data['audio_error'] = 'PulseAudio query timed out'
+                    else:
+                        if audio:
+                            levels['volume'], controls['mute'] = audio['volume'], audio['mute']
+                data['wivrn'] = self.wivrn.dispatch('wivrn', None)
+            else:
+                data['controllers'] = self.controllers.probe()
             return data
         if action == 'preset' and isinstance(value, str) and value in self.wm('GetAetherPresets'):
             self.wm('SetAetherPreset', value)
@@ -384,9 +436,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--socket', type=Path, default=runtime/'xr-settings/control.sock')
     parser.add_argument('--wm', type=Path, default=runtime/'xr-desktop/shell.sock')
+    parser.add_argument('--wivrn-bus', help='WiVRn login bus address')
     args = parser.parse_args()
     data = Path(os.environ.get('XDG_DATA_HOME') or Path.home()/'.local/share')
-    broker = Broker(args.wm, data/'xr/themes')
+    broker = Broker(args.wm, data/'xr/themes', args.wivrn_bus)
     inherited = os.environ.get('LISTEN_PID') == str(os.getpid()) and os.environ.get('LISTEN_FDS') == '1'
     def terminate(_signum, _frame):
         raise SystemExit(0)
@@ -413,7 +466,7 @@ def main():
                     if len(raw) > MAX_PACKET:
                         raise ValueError('large request')
                     response = {'ok': True, 'result': broker.dispatch(json.loads(raw))}
-                except BluetoothRequestError as exc:
+                except (BluetoothRequestError, dbus.DBusException) as exc:
                     response = {'ok': False, 'error': str(exc)[:160]}
                 except (ValueError, TypeError, OSError, KeyError, subprocess.SubprocessError):
                     response = {'ok': False, 'error': 'setting unavailable or rejected'}
