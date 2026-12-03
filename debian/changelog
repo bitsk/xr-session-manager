@@ -1,4 +1,4 @@
-xr-session-manager (0.3.41+lumen1) unstable; urgency=medium
+xr-session-manager (0.3.42+lumen1) unstable; urgency=medium
 
   * Publish fresh controller health and broker confirmed pairing operations.
 

@@ -60,16 +60,20 @@ try:
         if not line: break
         total += len(line)
         if a.controller_status and line.startswith(b'{"kind":"controller_status",'):
-            row = json.loads(line)
-            hand = row['hand']
-            sdk_hands[hand] = {key: row[key] for key in ('ctrl_state', 'link_present', 'tracking_enabled', 'transport_fresh', 'imu_fresh')}
-            sdk_hands[hand]['received'] = time.monotonic()
-            if hand == 1 and all(sdk_hands) and time.monotonic() >= next_sdk_status:
-                status_tmp = a.controller_status.with_suffix('.tmp')
-                status_tmp.write_text(json.dumps(sdk_hands))
-                status_tmp.chmod(0o644)
-                status_tmp.replace(a.controller_status)
-                next_sdk_status = time.monotonic() + .5
+            try:
+                row = json.loads(line)
+                hand = row['hand']
+                sdk_hands[hand] = {key: row[key] for key in ('ctrl_state', 'link_present', 'tracking_enabled', 'transport_fresh', 'imu_fresh')}
+                sdk_hands[hand]['received'] = time.monotonic()
+                if hand == 1 and all(sdk_hands) and time.monotonic() >= next_sdk_status:
+                    status_tmp = a.controller_status.with_suffix('.tmp')
+                    status_tmp.write_text(json.dumps(sdk_hands))
+                    status_tmp.chmod(0o644)
+                    status_tmp.replace(a.controller_status)
+                    next_sdk_status = time.monotonic() + .5
+            except (OSError, ValueError, KeyError, IndexError, TypeError):
+                # Optional health publication must never interrupt the tracking child.
+                pass
 
         if len(line) <= 8192 and (re.search(rb"(?:^| )rc=-?[1-9][0-9]*(?: |$)", line) or line.startswith((b"ERROR", b"FATAL", b"Traceback"))):
             error_events.append(line.decode("utf-8", errors="replace").strip())

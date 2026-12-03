@@ -97,6 +97,7 @@ def set_level(field, value):
 class Controllers:
     def __init__(self, data):
         self.preference = data / 'controllers.json'
+        self.checked = Path(os.environ['XDG_RUNTIME_DIR']) / 'xr-settings' / 'auto-pair-session'
         self.session = None
         self.startup = None
         self.confirmation = None
@@ -135,18 +136,24 @@ class Controllers:
         except (FileNotFoundError, ConnectionRefusedError, TimeoutError):
             return result
         now = time.monotonic()
-        if len(sdk) != 2 or not all(0 <= now - h['received'] < 4 and h['transport_fresh'] for h in sdk):
+        if len(sdk) != 2 or not all(0 <= now - h['received'] < 4 for h in sdk):
             return result
         if self.session != path:
-            self.session, self.startup, self.confirmation = path, now, None
+            try:
+                checked = self.checked.read_text() == str(path)
+            except FileNotFoundError:
+                checked = False
+            self.session, self.startup, self.confirmation = path, None if checked else now, None
         for r, s in zip(radio, sdk):
             paired = {0: False, 1: True}.get(r['bond'])
-            link = s['link_present']
+            link = s['link_present'] if r['fresh'] else None
             if r['searching']:
                 status = '搜索配对中'
             elif link and (s['ctrl_state'] == 7 or not s['tracking_enabled']):
                 status = '休眠'
             elif link and s['ctrl_state'] == 5 and s['imu_fresh']:
+                status = '已连接'
+            elif link and s['ctrl_state'] == 5 and r['percent'] >= 0:
                 status = '已连接'
             elif paired is False:
                 status = '未配对'
@@ -161,12 +168,17 @@ class Controllers:
         if boot and self.startup is not None and now-self.startup >= 3:
             hands = result['hands']
             if not enabled or any(h['link'] or h['paired'] is True or h['searching'] for h in hands) or now-self.startup >= 45:
-                self.startup = None
-            elif all(h['paired'] is False for h in hands):
+                self.finish_startup()
+            elif all(h['paired'] is False and h['link'] is False for h in hands):
                 self.radio(path, 'pair:both')
-                self.startup = None
+                self.finish_startup()
                 return self.probe()
         return result
+
+    def finish_startup(self):
+        self.checked.parent.mkdir(parents=True, exist_ok=True)
+        self.checked.write_text(str(self.session))
+        self.startup = None
 
     def action(self, op, value):
         if op == 'auto_pair' and type(value) is bool:
@@ -195,11 +207,16 @@ class Controllers:
             return {'token':token}
         if op == 'pair':
             self.radio(self.session, 'pair:' + value)
-            self.startup = None
+            self.finish_startup()
         elif op == 'vibrate':
             if not state['hands'][int(value=='right')]['link']:
                 raise ValueError('controller disconnected')
-            run('xr-controller-haptic-check', value)
+            pulse = json.loads(run('xr-controller-haptic-check', value))
+            for _ in range(12):
+                if self.radio(self.session, 'status')[int(value == 'right')]['haptic_ns'] == pulse['request_ns']:
+                    return {'duration_ms': pulse['duration_ms'], 'radio_transmitted': True}
+                time.sleep(.02)
+            raise ValueError('controller did not transmit pulse')
         else:
             raise ValueError('unsupported controller operation')
         return {}
