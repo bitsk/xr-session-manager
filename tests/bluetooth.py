@@ -117,6 +117,17 @@ class Contract(unittest.TestCase):
         with self.assertRaises(ValueError):send('connect',id=key)
         manager.loop.quit();manager.thread.join(2)
 
+    def test_device_priority_before_paging(self):
+        addr = '02:00:00:00:00:01'
+        self.assertEqual(bt.device_label(dict(Address=addr, Alias=addr.replace(':', '-'), Name='Desk keyboard')), 'Desk keyboard')
+        self.assertEqual(bt.device_label(dict(Address=addr, Alias=addr.lower())), addr)
+        def row(name, rssi, connected=False, paired=False):
+            return dict(name=name, rssi=rssi, connected=connected, paired=paired, id=name)
+        rows = [row(addr, -12), row('Quiet', -90), row('Offline', None),
+                row('Loud', -32), row('Bond', None, paired=True), row('Active', -100, connected=True)]
+        self.assertEqual([r['name'] for r in sorted(rows, key=bt.device_order)],
+                         ['Active', 'Bond', 'Loud', 'Quiet', 'Offline', addr])
+
     def test_classes_and_pipewire_identity(self):
         for icon,expected in [('audio-headset','audio'),('input-gaming','controller'),('input-mouse','mouse')]:
             self.assertEqual(bt.category(dict(Icon=icon)),expected)

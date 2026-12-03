@@ -3,6 +3,7 @@
 from concurrent.futures import Future
 import hashlib
 import json
+import re
 import secrets
 import subprocess
 import threading
@@ -44,6 +45,32 @@ def category(props):
             return 'controller'
     appearance = int(props.get('Appearance', 0))
     return {961: 'keyboard', 962: 'mouse', 963: 'controller', 964: 'controller'}.get(appearance, 'other')
+
+
+# BlueZ may use an address with dashes as Alias until a name is resolved.
+ADDRESS_LABEL = re.compile(r'(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|[0-9a-f]{12}', re.I)
+
+
+def device_label(props):
+    for field in ('Alias', 'Name'):
+        label = str(props.get(field) or '').strip()
+        if label and not ADDRESS_LABEL.fullmatch(label):
+            return label[:80]
+    return str(props['Address'])
+
+
+def device_order(row):
+    rssi = row['rssi']
+    if row['connected']:
+        group = 0
+    elif row['paired']:
+        group = 1
+    elif ADDRESS_LABEL.fullmatch(row['name']):
+        group = 3
+    else:
+        group = 2
+    return (group, rssi is None, -int(rssi) if rssi is not None else 0,
+            row['name'].casefold(), row['id'])
 
 
 def audio_sink(objects, address):
@@ -259,11 +286,11 @@ class Bluetooth:
                 continue
             key = hashlib.sha256(str(path).encode()).hexdigest()[:24]
             paths[key] = str(path)
-            rows.append(dict(id=key, name=str(p.get('Alias') or p.get('Name') or p['Address'])[:80],
+            rows.append(dict(id=key, name=device_label(p),
                              address=str(p['Address']), kind=category(p), rssi=p.get('RSSI'),
                              battery=interfaces.get(BATTERY, {}).get('Percentage'), connected=bool(p.get('Connected')),
                              paired=bool(p.get('Paired')), trusted=bool(p.get('Trusted'))))
-        rows.sort(key=lambda d: (not d['connected'], not d['paired'], d['name'], d['id']))
+        rows.sort(key=device_order)
         if op == 'state':
             page = value.get('page', 0)
             if type(page) is not int or page < 0:
