@@ -71,9 +71,9 @@ try:
                     status_tmp.chmod(0o644)
                     status_tmp.replace(a.controller_status)
                     next_sdk_status = time.monotonic() + .5
-            except (OSError, ValueError, KeyError, IndexError, TypeError):
-                # Optional health publication must never interrupt the tracking child.
-                pass
+            except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+                error_events.append(f"controller status publication: {exc}")
+                error_events = error_events[-8:]
 
         if len(line) <= 8192 and (re.search(rb"(?:^| )rc=-?[1-9][0-9]*(?: |$)", line) or line.startswith((b"ERROR", b"FATAL", b"Traceback"))):
             error_events.append(line.decode("utf-8", errors="replace").strip())
