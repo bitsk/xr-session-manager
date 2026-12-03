@@ -12,6 +12,7 @@ import socket
 import struct
 import subprocess
 import tempfile
+import time
 
 MAX_PACKET = 65536
 SKINS = ('optical_crystal_core', 'origami_sky_bird', 'porcelain_spirit', 'light_only')
@@ -93,9 +94,121 @@ def set_level(field, value):
     return {'actual': read_level(field)}
 
 
+class Controllers:
+    def __init__(self, data):
+        self.preference = data / 'controllers.json'
+        self.session = None
+        self.startup = None
+        self.confirmation = None
+
+    def automatic(self):
+        try:
+            value = json.loads(self.preference.read_text())['auto_pair']
+        except FileNotFoundError:
+            return True
+        if type(value) is not bool:
+            raise ValueError('invalid controller preference')
+        return value
+
+    @staticmethod
+    def radio(path, command):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+            client.settimeout(.3)
+            client.bind('')
+            client.connect(str(path))
+            client.send(f'{time.monotonic_ns()} {command}'.encode('ascii'))
+            reply = json.loads(client.recv(512))
+        if reply.get('ok') is not True:
+            raise ValueError('radio rejected controller request')
+        return reply['hands']
+
+    def probe(self, boot=False):
+        enabled = self.automatic()
+        paths = list(Path('/run').glob('a081-controller-pose-*/management.sock'))
+        result = dict(available=False, auto_pair=enabled, hands=[])
+        if len(paths) != 1:
+            return result
+        path = paths[0]
+        try:
+            radio = self.radio(path, 'status')
+            sdk = json.loads(path.with_name('sdk-status.json').read_text())
+        except (FileNotFoundError, ConnectionRefusedError, TimeoutError):
+            return result
+        now = time.monotonic()
+        if len(sdk) != 2 or not all(0 <= now - h['received'] < 4 and h['transport_fresh'] for h in sdk):
+            return result
+        if self.session != path:
+            self.session, self.startup, self.confirmation = path, now, None
+        for r, s in zip(radio, sdk):
+            paired = {0: False, 1: True}.get(r['bond'])
+            link = s['link_present']
+            if r['searching']:
+                status = '搜索配对中'
+            elif link and (s['ctrl_state'] == 7 or not s['tracking_enabled']):
+                status = '休眠'
+            elif link and s['ctrl_state'] == 5 and s['imu_fresh']:
+                status = '已连接'
+            elif paired is False:
+                status = '未配对'
+            elif paired is True:
+                status = '已配对 · 未连接'
+            else:
+                status = '等待状态'
+            level = r['percent'] if link and 0 <= r['percent'] <= 100 else None
+            result['hands'].append(dict(status=status, paired=paired, link=link, percent=level,
+                                        ctrl_state=s['ctrl_state'], searching=r['searching']))
+        result['available'] = True
+        if boot and self.startup is not None and now-self.startup >= 3:
+            hands = result['hands']
+            if not enabled or any(h['link'] or h['paired'] is True or h['searching'] for h in hands) or now-self.startup >= 45:
+                self.startup = None
+            elif all(h['paired'] is False for h in hands):
+                self.radio(path, 'pair:both')
+                self.startup = None
+                return self.probe()
+        return result
+
+    def action(self, op, value):
+        if op == 'auto_pair' and type(value) is bool:
+            self.preference.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile('w', dir=self.preference.parent, delete=False) as f:
+                json.dump({'auto_pair': value}, f)
+            os.replace(f.name, self.preference)
+            return {}
+        state = self.probe()
+        if not state['available']:
+            raise ValueError('controller transport unavailable')
+        if op == 'confirm_forget' and isinstance(value, dict):
+            confirmation, self.confirmation = self.confirmation, None
+            if (not confirmation or confirmation[:2] != (value.get('hand'), value.get('token'))
+                    or time.monotonic() >= confirmation[2]):
+                raise ValueError('expired unpair confirmation')
+            self.radio(self.session, 'forget:' + confirmation[0])
+            return {}
+        if value not in ('left','right','both') or (value == 'both' and op != 'pair'):
+            raise ValueError('invalid controller hand')
+        if op == 'prepare_forget':
+            if state['hands'][int(value=='right')]['paired'] is not True:
+                raise ValueError('controller is not paired')
+            token = os.urandom(12).hex()
+            self.confirmation = (value, token, time.monotonic()+20)
+            return {'token':token}
+        if op == 'pair':
+            self.radio(self.session, 'pair:' + value)
+            self.startup = None
+        elif op == 'vibrate':
+            if not state['hands'][int(value=='right')]['link']:
+                raise ValueError('controller disconnected')
+            run('xr-controller-haptic-check', value)
+        else:
+            raise ValueError('unsupported controller operation')
+        return {}
+
+
 class Broker:
     def __init__(self, wm_socket, theme_dir):
         self.wm_socket, self.theme_dir = wm_socket, theme_dir
+        self.controllers = Controllers(theme_dir.parent)
 
     def wm(self, kind, value=None):
         packet = json.loads(run('xr-shellctl', '--socket', self.wm_socket,
@@ -129,6 +242,10 @@ class Broker:
         if not isinstance(request, dict) or set(request) - {'action', 'value'}:
             raise ValueError('invalid request')
         action, value = request['action'], request.get('value')
+        if action in ('controllers', 'controller_startup') and value is None:
+            return self.controllers.probe(boot=action == 'controller_startup')
+        if action in ('auto_pair', 'pair', 'vibrate', 'prepare_forget', 'confirm_forget'):
+            return self.controllers.action(action, value)
         if action == 'state':
             state = self.wm('GetSpatialSettings')
             # Never send arbitrary service metadata, configuration or environment to the UI.
@@ -146,7 +263,7 @@ class Broker:
             snapshot_events = [[seq, outcome] for seq, outcome in state['snapshot_events'][-64:]
                                if type(seq) is int and outcome in
                                ('requested', 'cancelled', 'approved', 'delivered', 'disconnected')]
-            data = dict(presets=state['presets'], skin=state['skin'], saved=self.saved(),
+            data = dict(controllers=self.controllers.probe(), presets=state['presets'], skin=state['skin'], saved=self.saved(),
                         active_theme=(theme.get('id') if theme else None), controls=controls, levels=levels,
                         horizontal_fov_deg=state.get('horizontal_fov_deg'),
                         fullscreen_convergence=state['fullscreen_convergence'],

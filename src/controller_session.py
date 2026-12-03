@@ -172,6 +172,7 @@ class ControllerSession:
         self.plan = None
         self.input_directory = None
         self.haptic_path = None
+        self.management_path = None
         self.cdsp_lock = None
         self.transport = data.get('controller_transport', {'type': 'nordic-spi'})
         self.reset_path = (Path(data.get('controller_reset') or NORDIC_RESET)
@@ -181,6 +182,8 @@ class ControllerSession:
     def spawn(self, name, argv, pass_fds=()):
         command = ['python3', str(Path(__file__).resolve().parent / 'bounded_run.py'),
                    '--log', str(Path(self.data['raw']) / ('controller-' + name + '.log'))]
+        if name == 'sdk' and self.transport['type'] == 'nordic-spi':
+            command += ['--controller-status', str(Path(self.data['controller_pose_socket']).with_name('sdk-status.json'))]
         for fd in pass_fds: command += ['--pass-fd', str(fd)]
         process = subprocess.Popen(command + ['--', *argv], pass_fds=pass_fds, start_new_session=True)
         self.processes[name] = process
@@ -305,8 +308,15 @@ class ControllerSession:
                     self.haptic_path = haptic_path
                     os.chown(haptic_path, 0, GID)
                     os.chmod(haptic_path, 0o660)
-                    self.spawn('radio', [*radio, '--haptic-fd', str(haptic.fileno()), '--haptic-uid', str(UID)],
-                               (haptic.fileno(),))
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK) as management:
+                        management.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+                        self.management_path = directory / 'management.sock'
+                        management.bind(str(self.management_path))
+                        os.chown(self.management_path, 0, GID)
+                        os.chmod(self.management_path, 0o660)
+                        self.spawn('radio', [*radio, '--haptic-fd', str(haptic.fileno()), '--haptic-uid', str(UID),
+                                             '--management-fd', str(management.fileno())],
+                                   (haptic.fileno(), management.fileno()))
             else:
                 self.spawn('radio', radio)
         # The root tracker publishes readiness after its SDK socket, listening relay and radio exist.
@@ -338,6 +348,8 @@ class ControllerSession:
                     self.result.setdefault('cleanup_errors', []).append('nordic_reset_not_held_after_camera_stop')
             except OSError as error:
                 self.result.setdefault('cleanup_errors', []).append('nordic_reset_readback: ' + str(error))
+        if self.management_path is not None:
+            self.management_path.unlink(missing_ok=True)
         if self.haptic_path is not None:
             try:
                 self.haptic_path.unlink(missing_ok=True)

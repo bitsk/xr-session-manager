@@ -14,6 +14,7 @@ import time
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--log', type=Path, required=True)
 p.add_argument('--limit-bytes', type=int, default=256 * 1024)
+p.add_argument('--controller-status', type=Path, help='Publish SDK link and controller state for the radio session')
 p.add_argument('--stdin', action='store_true', help='drain inherited stdin without wrapping a process')
 p.add_argument('--detach', action='store_true', help='reparent a stdin sink before the caller execs a native child reaper')
 p.add_argument('--pass-fd', type=int, action='append', default=[])
@@ -48,6 +49,8 @@ output = None
 storage_error = None
 next_space_check = 0
 recording = os.environ.get("XR_DIAGNOSTIC_LOGS") == "1"
+sdk_hands = [None, None]
+next_sdk_status = 0
 operational_events = []
 error_events = []
 try:
@@ -56,6 +59,18 @@ try:
         line = stream.readline(65536)
         if not line: break
         total += len(line)
+        if a.controller_status and line.startswith(b'{"kind":"controller_status",'):
+            row = json.loads(line)
+            hand = row['hand']
+            sdk_hands[hand] = {key: row[key] for key in ('ctrl_state', 'link_present', 'tracking_enabled', 'transport_fresh', 'imu_fresh')}
+            sdk_hands[hand]['received'] = time.monotonic()
+            if hand == 1 and all(sdk_hands) and time.monotonic() >= next_sdk_status:
+                status_tmp = a.controller_status.with_suffix('.tmp')
+                status_tmp.write_text(json.dumps(sdk_hands))
+                status_tmp.chmod(0o644)
+                status_tmp.replace(a.controller_status)
+                next_sdk_status = time.monotonic() + .5
+
         if len(line) <= 8192 and (re.search(rb"(?:^| )rc=-?[1-9][0-9]*(?: |$)", line) or line.startswith((b"ERROR", b"FATAL", b"Traceback"))):
             error_events.append(line.decode("utf-8", errors="replace").strip())
             error_events = error_events[-8:]
@@ -88,6 +103,8 @@ try:
                 output = None
 finally:
     if output is not None: output.close()
+    if a.controller_status:
+        a.controller_status.unlink(missing_ok=True)
     stream.close()
     code = process.wait() if process else 0
     retention = Path(str(a.log) + '.retention.json')
