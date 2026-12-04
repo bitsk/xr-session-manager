@@ -97,7 +97,7 @@ class DesktopSession:
         if self.realtime_desktop:
             from display_clock import DisplayClock
             self.clock = DisplayClock(profile['native']['environment']['TU_A081_KMS_DEVICE'],
-                                      directory / 'gpu-min.json')
+                                      directory / 'gpu-min.json', manage_cpu_resume=True)
             self.owner_unit = Path(Path('/proc/self/cgroup').read_text().strip()).name
             if not self.owner_unit.endswith('.service'):
                 raise ValueError('Realtime desktop requires a system service owner')
