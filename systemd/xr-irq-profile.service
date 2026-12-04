@@ -1,0 +1,11 @@
+[Unit]
+Description=Route peripheral interrupts for the native XR display seat
+StopWhenUnneeded=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=xr-irq-profile
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/python3 /usr/lib/xr/session-manager/session_irqs.py apply /run/xr-irq-profile/routes.json
+ExecStopPost=/usr/bin/python3 /usr/lib/xr/session-manager/session_irqs.py restore /run/xr-irq-profile/routes.json

@@ -1,0 +1,8 @@
+[Unit]
+Description=Provision bounded compressed swap for native XR
+After=swap.target systemd-sysctl.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 /usr/lib/xr/session-manager/compressed_swap.py

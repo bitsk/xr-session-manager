@@ -9,3 +9,5 @@ profiles usr/share/xr/session-manager/
 config/60-xr-storage.conf etc/systemd/journald.conf.d/
 config/recording.env etc/xr/
 bin/xr-slice-profile usr/bin/
+systemd/xr-irq-profile.service usr/lib/systemd/system/
+systemd/xr-memory-profile.service usr/lib/systemd/system/
