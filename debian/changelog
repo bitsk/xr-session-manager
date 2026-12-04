@@ -1,3 +1,9 @@
+xr-session-manager (0.3.42+lumen9) unstable; urgency=medium
+
+  * Route the physical sensor DSP mailbox along with chained display interrupts.
+
+ -- bits <bigbits@hackx.cc>  Fri, 04 Dec 2026 11:42:01 +0800
+
 xr-session-manager (0.3.42+lumen8) unstable; urgency=medium
 
   * Route active display IRQs and provide bounded LZ4 swap when available.

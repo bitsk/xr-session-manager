@@ -11,7 +11,7 @@ from cpu_capacity import cpu_groups
 
 def pci_peripheral_irqs(devices):
     numbers = set()
-    for dev in devices.iterdir():
+    for dev in devices.glob("*"):
         # PCI mass storage, network and USB controllers can use driver-specific
         # MSI vector names (including ce0, mhi and DP_EXT_IRQ for ath11k).
         cls = int((dev / "class").read_text(), 16)
@@ -20,27 +20,43 @@ def pci_peripheral_irqs(devices):
     return numbers
 
 
-def mdss_spis(devices):
-    """Resolve the GIC SPI for chained display interrupts from the MDSS node."""
+def realtime_spis(devices):
+    """Resolve the physical GIC lines that dispatch MDSS and sensor DSP interrupts."""
     result = set()
+    sensor_mailboxes = set()
+    candidates = []
     for node in devices.glob("*/of_node"):
         compatible = node / "compatible"
-        if not compatible.exists() or not any(re.fullmatch(rb"qcom,(?:[a-z0-9-]+-)?mdss", s)
-                for s in compatible.read_bytes().split(b"\0")):
+        if not compatible.is_file():
+            continue
+        kinds = compatible.read_bytes().split(b"\0")
+        if b"qcom,smp2p" in kinds and node.resolve().name == "smp2p-slpi":
+            interrupts = node / "interrupts-extended"
+            if interrupts.is_file():
+                sensor_mailboxes.add(interrupts.read_bytes()[:4])
+        elif b"qcom,ipcc" in kinds:
+            phandle = node / "phandle"
+            if phandle.is_file():
+                candidates.append((node, phandle.read_bytes()))
+        elif any(re.fullmatch(rb"qcom,(?:[a-z0-9-]+-)?mdss", k) for k in kinds):
+            candidates.append((node, None))
+    for node, phandle in candidates:
+        if phandle is not None and phandle not in sensor_mailboxes:
             continue
         spec = node / "interrupts"
-        if not spec.exists():
+        if not spec.is_file():
             continue
         data = spec.read_bytes()
-        # Qualcomm MDSS binds a single GIC SPI as its chained interrupt.
+        # Each controller binds a single GIC SPI. Children either inherit
+        # affinity or reject userspace writes, so steer their physical parent.
         if len(data) == 12 and int.from_bytes(data[:4], "big") == 0:
             result.add(32 + int.from_bytes(data[4:8], "big"))
     return result
 
 
-def irq_group(actions, chip, hwirq, pci, display):
+def irq_group(actions, chip, hwirq, pci, realtime_spis):
     a = actions.lower()
-    if ((chip.startswith("GIC") and hwirq in display) or chip == "msm_mdss"
+    if ((chip.startswith("GIC") and hwirq in realtime_spis) or chip == "msm_mdss"
             or re.search(r"gpu-irq|kgsl|camss_msm|smp2p-slpi|\bimu\b|bmi(?:160|2[0-9]+)|icm[0-9_-]+", a)):
         return "realtime"
     if pci or re.search(r"\b(?:dwc[23]|xhci|ehci|ufshcd|mmc[0-9]+|sdhci|wlan|ath1[012]k)\b", a):
@@ -74,14 +90,14 @@ def restore(state, sys_irq, proc_irq):
     state.unlink()
 
 
-def apply(state, sys_irq, proc_irq, groups, pci, display):
+def apply(state, sys_irq, proc_irq, groups, pci, rt_spis):
     restore(state, sys_irq, proc_irq)
     entries = {}
     for irq in sorted(sys_irq.glob("[0-9]*"), key=lambda p: int(p.name)):
         try:
             actions, chip, hw = identity(irq)
             group = irq_group(actions, chip, int(hw) if hw.isdecimal() else None,
-                              irq.name in pci, display)
+                              irq.name in pci, rt_spis)
             if not group:
                 continue
             path = proc_irq / irq.name / "smp_affinity_list"
@@ -126,4 +142,4 @@ if __name__ == "__main__":
         big, little = cpu_groups(Path("/sys/devices/system/cpu"))
         apply(args.state, sys_irq, proc_irq, dict(realtime=cpulist(big), apps=cpulist(little)),
               pci_peripheral_irqs(Path("/sys/bus/pci/devices")),
-              mdss_spis(Path("/sys/bus/platform/devices")))
+              realtime_spis(Path("/sys/bus/platform/devices")))

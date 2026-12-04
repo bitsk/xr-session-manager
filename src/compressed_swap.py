@@ -12,7 +12,10 @@ def start():
     active = [line.split()[0] for line in swaps.read_text().splitlines()[1:]]
     if not any(Path(path).name.startswith("zram") for path in active):
         if not Path("/sys/class/zram-control").exists():
-            subprocess.run(["modprobe", "zram"], check=True)
+            probe = subprocess.run(["modprobe", "zram"], check=False)
+            if probe.returncode and not Path("/sys/class/zram-control").exists():
+                print("Compressed swap unavailable: kernel has no usable zram driver")
+                return
         # Avoid reconfiguring a preinitialized device or another service's swap.
         mem = int(next(line.split()[1] for line in Path("/proc/meminfo").read_text().splitlines()
                        if line.startswith("MemTotal:"))) * 1024
