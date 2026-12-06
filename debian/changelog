@@ -1,3 +1,9 @@
+xr-session-manager (0.3.42+lumen14) unstable; urgency=medium
+
+  * Expose notification sync in phone connection settings.
+
+ -- bits <bigbits@hackx.cc>  Thu, 01 Jan 1970 00:00:00 +0000
+
 xr-session-manager (0.3.42+lumen13) unstable; urgency=medium
 
   * Connect spatial settings to the local phone adapter.

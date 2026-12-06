@@ -90,7 +90,7 @@ def set_level(field, value):
 
 def phone_link(value):
     if not isinstance(value, dict) or value.get('op') not in {
-        'status', 'enable', 'pair', 'unlink', 'visible', 'send_file', 'send_clipboard', 'nav'
+        'status', 'enable', 'pair', 'unlink', 'visible', 'notifications'
     }:
         raise ValueError('invalid phone action')
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
