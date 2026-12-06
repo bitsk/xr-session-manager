@@ -88,6 +88,28 @@ def set_level(field, value):
     return {'actual': read_level(field)}
 
 
+def phone_link(value):
+    if not isinstance(value, dict) or value.get('op') not in {
+        'status', 'enable', 'pair', 'unlink', 'visible', 'send_file', 'send_clipboard', 'nav'
+    }:
+        raise ValueError('invalid phone action')
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+        peer.settimeout(3)
+        peer.connect(str(Path(os.environ['XDG_RUNTIME_DIR'])/'xr-synapse/phone.sock'))
+        peer.sendall(json.dumps(value).encode() + b'\n')
+        with peer.makefile('rb') as stream:
+            result=json.loads(stream.readline(262144))
+        if not result.pop('ok', False):
+            raise ValueError('phone action unavailable')
+    # Keep the settings seqpacket bounded. The app and file pickers request one page.
+    apps=result.pop('apps', [])
+    files=result.pop('files', [])
+    page=max(0,min(127,int(value.get('page',0))))
+    result.update(app_count=len(apps),file_count=len(files),apps=apps[page*4:page*4+4],
+                  files=files[page*4:page*4+4])
+    return result
+
+
 def remote_android(enable=None, page=0, visibility=None):
     runtime = Path(os.environ['XDG_RUNTIME_DIR']) / 'xr-synapse'
     capability = 'status' if enable is None else 'schedule'
@@ -114,7 +136,7 @@ def remote_android(enable=None, page=0, visibility=None):
     entries = []
     if row['state'] == 'active':
         try:
-            entries = json.loads((runtime/'android-apps/apps.json').read_bytes())
+            entries = json.loads((runtime/'cloud-apps/apps.json').read_bytes())
         except FileNotFoundError:
             pass
     path = Path(os.environ.get('XDG_DATA_HOME') or Path.home()/'.local/share')/'xr-synapse/hidden.json'
@@ -320,6 +342,8 @@ class Broker:
         if not isinstance(request, dict) or set(request) - {'action', 'value'}:
             raise ValueError('invalid request')
         action, value = request['action'], request.get('value')
+        if action == 'phone_link':
+            return phone_link(value)
         if action == 'bluetooth':
             try:
                 return self.bluetooth.dispatch(value)

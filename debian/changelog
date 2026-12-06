@@ -1,3 +1,9 @@
+xr-session-manager (0.3.42+lumen13) unstable; urgency=medium
+
+  * Connect spatial settings to the local phone adapter.
+
+ -- bits <bigbits@hackx.cc>  Sun, 06 Dec 2026 22:27:01 +0800
+
 xr-session-manager (0.3.42+lumen12) unstable; urgency=medium
 
   * Bound the live scanout log while retaining startup diagnostics and the
