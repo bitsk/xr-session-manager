@@ -92,6 +92,8 @@ class DesktopSession:
         self.display_mode = self.profile_mode(profile)
         self.qsp1_reader = self.reader_identity(profile)
         self.directory = directory
+        self.scan_log = None
+        self.next_log_check = 0.0
         self.realtime_desktop = profile.get('realtime_desktop', False)
         self.clock = None
         if self.realtime_desktop:
@@ -168,7 +170,10 @@ class DesktopSession:
         if self.hardware_data is not None:
             self.hardware.apply_controller_pose_environment(env, self.hardware_data)
         argv, identity = self.child_command(argv, identity, scan)
-        with (self.directory / (name + '.log')).open('ab') as log:
+        path = self.directory / (name + '.log')
+        with path.open('ab') as log:
+            if scan and self.realtime_desktop and not self.virtual_session:
+                self.scan_log = path.open('r+b', buffering=0)
             return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=log,
                                     stderr=subprocess.STDOUT, start_new_session=True,
                                     pass_fds=pass_fds, **identity)
@@ -351,6 +356,9 @@ class DesktopSession:
     def stop_native(self):
         if self.clock:
             self.clock.poll(False)
+        if self.scan_log is not None:
+            self.scan_log.close()
+            self.scan_log = None
         # Clients drain before the window service and Monado compositor.
         errors = []
         while self.children:
@@ -397,11 +405,28 @@ class DesktopSession:
         self.mode = 'steamvr'
         self.record('steamvr_application_started', pid=self.app.pid)
 
+    def bound_scan_log(self):
+        now = time.monotonic()
+        if self.scan_log is None or now < self.next_log_check:
+            return
+        self.next_log_check = now + 5
+        active = self.scan_log
+        size = os.fstat(active.fileno()).st_size
+        if size < 8 * 1024 * 1024:
+            return
+        # The compositor retains its O_APPEND descriptor. Keep the startup
+        # header in that inode and save a bounded tail from the previous segment.
+        header = os.pread(active.fileno(), 65536, 0)
+        tail = os.pread(active.fileno(), 262144, size - 262144)
+        active.truncate(header.rfind(b'\n') + 1)
+        Path(active.name).with_suffix('.log.previous').write_bytes(tail)
+
     def poll(self):
         if self.clock:
             self.clock.poll(self.mode == 'native')
         if self.mode == 'native':
             self.check_native()
+            self.bound_scan_log()
         elif self.mode == 'steamvr' and self.app.poll() is not None:
             if self.group_alive(self.app):
                 return

@@ -33,6 +33,18 @@ with tempfile.TemporaryDirectory(prefix='xr-session-test-') as tmp:
     config.write_text(json.dumps(profile))
     config.chmod(0o600)
     session = module.DesktopSession(module.read_profile(config), root)
+    scan = root / 'scan.log'
+    header = b'caps\n' + b'frame\n' * 10
+    with scan.open('ab') as writer:
+        writer.write(header + b'x' * (8 * 1024 * 1024))
+        writer.flush()
+        with scan.open('r+b') as active:
+            session.scan_log = active
+            session.bound_scan_log()
+        writer.write(b'next frame\n')
+    assert scan.read_bytes() == header + b'next frame\n'
+    assert scan.with_suffix('.log.previous').read_bytes() == b'x' * 262144
+    session.scan_log = None
     session.start_native()
     for cycle in range(5):
         previous = session.children[0]
