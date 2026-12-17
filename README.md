@@ -203,10 +203,34 @@ contain observed controls and a bounded snapshot ledger from the WM.
 
 A client sends one UTF-8 JSON line with a `prompt` string to the private
 `xr-cognitive/xr-agent-dsh.sock` stream socket in the user runtime directory.
-The worker needs the managed profile, DSH executable and systemd credential
-`deepseek.key`. Supply it at activation through the service manager's credential
-mechanism. The worker uses a per-connection runtime directory, passes the
-credential to the provider for that request, and exits when DSH finishes.
+The user settings broker owns the `zhiwei` and `zhiwei_task` actions.
+The former manages the provider, model, defaults and update state. The
+latter starts, lists, reads and cancels local tasks. A session override
+expires with the broker. Defaults live in `$XDG_CONFIG_HOME/credstore/xr-zhiwei.json`.
+Each key is encrypted with `systemd-creds --user` in
+`$XDG_CONFIG_HOME/credstore.encrypted` under its own name (`deepseek.key`,
+`openai.key`, `anthropic.key`). The user manager loads named credentials
+at worker activation. The worker passes only the selected key in the
+environment of its disposable xros profile. The catalog uses fixed HTTPS
+hosts. The [DeepSeek list endpoint](https://api-docs.deepseek.com/api/list-models/)
+uses bearer authentication. No secret field is included in settings responses.
+
+The local host defaults to DSH. Optional advisers need `codex` or `agy`
+under `/usr/local/bin` or `/usr/bin`, user service sandbox support and a
+separate login with HOME set to the corresponding
+`${XDG_STATE_HOME:-$HOME/.local/state}/xr-zhiwei/{codex,antigravity}` directory.
+Provision each directory with mode 0700. The operator must explicitly test
+the CLI protocol and login before use. The adviser receives only approved
+text and has no spatial bridge. See the [Antigravity headless protocol](https://antigravity.google/docs/cli/headless/).
+
+For managed updates install PackageKit and `gir1.2-packagekitglib-1.0`,
+configure a trusted release source for `xr-dsh-runtime` and provide a
+Polkit agent when required. The broker rechecks the selected package
+version under the distribution upgrade policy. Active workers hold a
+shared lock on the installed profile directory. Installation needs the
+exclusive lock and a successful post-install xros config dump. A failed
+verification requires operator review of the installed version.
+
 The `xr-agxrui-bridge.sock` worker accepts the bridge's line-oriented agent
 protocol. Both workers use the same session desktop and restricted slice.
 

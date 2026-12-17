@@ -8,7 +8,6 @@ ExecStart=/usr/libexec/xr-session/xr-dsh-request
 StandardInput=socket
 StandardOutput=socket
 StandardError=null
-LoadCredential=deepseek.key
 Environment=XROS_BRIDGE_EXECUTABLE=/usr/bin/xr-agxrui-bridge
 Environment=XROS_BRIDGE_SOCKET=%t/xr-desktop/shell.sock
 Environment=XROS_SYNAPSE_SOCKET=%t/xr-synapse/control.sock

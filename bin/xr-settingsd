@@ -309,6 +309,7 @@ class Broker:
         self.controllers = Controllers(theme_dir.parent)
         from xr_lumen_bluetooth import Bluetooth
         self.bluetooth = Bluetooth()
+        self.zhiwei = None
 
     def wm(self, kind, value=None):
         packet = json.loads(run('xr-shellctl', '--socket', self.wm_socket,
@@ -342,6 +343,13 @@ class Broker:
         if not isinstance(request, dict) or set(request) - {'action', 'value'}:
             raise ValueError('invalid request')
         action, value = request['action'], request.get('value')
+        if action in ('zhiwei', 'zhiwei_task'):
+            if self.zhiwei is None:
+                from xr_zhiwei import Zhiwei
+                self.zhiwei = Zhiwei()
+            if action == 'zhiwei_task':
+                return self.zhiwei.task(value)
+            return self.zhiwei.dispatch(value)
         if action == 'phone_link':
             return phone_link(value)
         if action == 'bluetooth':
@@ -439,10 +447,10 @@ def main():
                     response = {'ok': True, 'result': broker.dispatch(json.loads(raw))}
                 except BluetoothRequestError as exc:
                     response = {'ok': False, 'error': str(exc)[:160]}
-                except (ValueError, TypeError, OSError, KeyError, subprocess.SubprocessError):
+                except (ValueError, TypeError, OSError, KeyError, ImportError, subprocess.SubprocessError):
                     response = {'ok': False, 'error': 'setting unavailable or rejected'}
                 with contextlib.suppress(OSError):
-                    peer.sendall(json.dumps(response, allow_nan=False).encode())
+                    peer.sendall(json.dumps(response, allow_nan=False, ensure_ascii=False).encode(errors='replace'))
 
 
 if __name__ == '__main__':

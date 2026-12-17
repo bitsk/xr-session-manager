@@ -1,37 +1,126 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """One newline-delimited user prompt per private connection and disposable profile."""
+import fcntl
+import http.client
 import json
+import select
 import os
 from pathlib import Path
 import subprocess
 import sys
+from xr_zhiwei import PROVIDERS, selection, valid_model
+
+
+def discover(provider, key):
+    # Only the installed adapter knows the destination. Never follow redirects.
+    host, path, headers = {
+        'deepseek-official': ('api.deepseek.com', '/models', {'Authorization': 'Bearer ' + key}),
+        'openai': ('api.openai.com', '/v1/models', {'Authorization': 'Bearer ' + key}),
+        'anthropic': (
+            'api.anthropic.com',
+            '/v1/models',
+            {'x-api-key': key, 'anthropic-version': '2023-06-01'},
+        ),
+    }[provider]
+    client = http.client.HTTPSConnection(host, timeout=10)
+    try:
+        client.request('GET', path, headers=headers)
+        reply = client.getresponse()
+        if reply.status != 200:
+            raise ValueError('catalog unavailable')
+        data = json.loads(reply.read(524289))
+        ids = [
+            row['id']
+            for row in data['data']
+            if isinstance(row, dict) and valid_model(provider, row.get('id')) and key not in row['id']
+        ]
+        print(json.dumps({'models': sorted(set(ids))[:128]}))
+    finally:
+        client.close()
+
 
 def main():
     line = sys.stdin.buffer.readline(8193)
     if len(line) > 8192 or not line.endswith(b'\n'):
         raise ValueError('invalid prompt')
     request = json.loads(line)
-    if not isinstance(request, dict) or set(request) != {'prompt'} or not isinstance(request['prompt'], str):
-        raise ValueError('invalid prompt')
-    if not request['prompt'].strip() or '\0' in request['prompt']:
-        raise ValueError('invalid prompt')
+    if not isinstance(request, dict):
+        raise ValueError('invalid request')
     scratch = Path(os.environ['RUNTIME_DIRECTORY'])
-    profile = scratch/'profile'
-    key_path = Path(os.environ['CREDENTIALS_DIRECTORY'])/'deepseek.key'
+    profile = scratch / 'profile'
+    credentials = Path(os.environ['CREDENTIALS_DIRECTORY'])
+    probing = set(request) == {'provider', 'op'} and request['op'] == 'models'
+    if probing:
+        provider = request['provider']
+    else:
+        if set(request) not in ({'prompt'}, {'prompt', 'provider', 'model'}) or not isinstance(
+            request['prompt'], str
+        ):
+            raise ValueError('invalid prompt')
+        if not request['prompt'].strip() or '\0' in request['prompt']:
+            raise ValueError('invalid prompt')
+        if 'provider' in request:
+            provider, model = request['provider'], request['model']
+            if not valid_model(provider, model):
+                raise ValueError('unknown channel')
+        else:
+            provider, model = selection(credentials)
+    guard = os.open('/usr/share/xr-agent-dsh', os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(guard, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    key_path = credentials / PROVIDERS[provider][1]
     with key_path.open() as source:
         key = source.read(8193).strip()
     if not key or len(key) > 8192:
         raise ValueError('missing credential')
-    subprocess.run(['/usr/bin/node', '/usr/share/xr-agent-dsh/tools/prepare-profile.mjs', str(profile)],
-                   check=True, stdout=subprocess.DEVNULL)
+    if probing:
+        return discover(provider, key)
+    subprocess.run(
+        [
+            '/usr/bin/node',
+            '/usr/share/xr-agent-dsh/tools/prepare-profile.mjs',
+            str(profile),
+            '/usr/bin/dsh',
+            provider,
+            model,
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
     os.chdir(scratch)
-    os.environ.update(HOME=str(scratch), DSH_HOME=str(profile), DEEPSEEK_API_KEY=key)
-    os.execv('/usr/bin/dsh', ['dsh','--profile','xros','--','--json',request['prompt']])
+    env = {
+        name: os.environ[name]
+        for name in ('XROS_BRIDGE_EXECUTABLE', 'XROS_BRIDGE_SOCKET', 'XROS_SYNAPSE_SOCKET')
+    }
+    env.update(
+        PATH='/usr/bin:/bin',
+        HOME=str(scratch),
+        DSH_HOME=str(profile),
+        DSH_TELEMETRY_DISABLED='1',
+        **{PROVIDERS[provider][1].split('.')[0].upper() + '_API_KEY': key}
+    )
+    poll = select.poll()
+    poll.register(sys.stdout, select.POLLHUP | select.POLLERR)
+    with subprocess.Popen(
+        ['/usr/bin/dsh', '--profile', 'xros', '--', '--json', request['prompt']],
+        env=env,
+        stdin=subprocess.DEVNULL,
+    ) as child:
+        while child.poll() is None:
+            if poll.poll(250):
+                child.terminate()
+                try:
+                    child.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                return
+        if child.returncode:
+            raise ValueError('engine failed')
+
 
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+    except (http.client.HTTPException, OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
         print(json.dumps({'ok': False, 'error': 'request unavailable'}))
         sys.exit(1)
