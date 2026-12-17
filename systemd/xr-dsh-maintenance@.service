@@ -9,6 +9,10 @@ NoNewPrivileges=yes
 ProtectHome=yes
 ProtectSystem=strict
 RestrictAddressFamilies=AF_UNIX
+# PackageKit must see its client frontend socket across private /tmp namespaces.
+RuntimeDirectory=xr-dsh-maintenance-%i
+RuntimeDirectoryMode=0700
+Environment=TMPDIR=/run/xr-dsh-maintenance-%i
 PrivateTmp=yes
 PrivateDevices=yes
 CapabilityBoundingSet=
