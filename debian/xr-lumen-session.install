@@ -7,3 +7,4 @@ bin/xr_zhiwei.py usr/lib/python3/dist-packages/
 bin/xr_zhiwei_host.py usr/lib/python3/dist-packages/
 bin/xr-dsh-maintenance usr/libexec/xr-session/
 systemd/xr-dsh-maintenance@.* usr/lib/systemd/system/
+bin/xr_lumen_wivrn.py usr/lib/python3/dist-packages/
