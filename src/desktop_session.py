@@ -17,6 +17,23 @@ import time
 
 
 
+def direct_input_environment(env, profile, child):
+    # The root tracking supervisor owns service startup and the camera tap.
+    # Only the display owner receives the authenticated live hand endpoint.
+    env.pop('XR_HAND_STATE_SOCKET', None)
+    hand = profile.get('hand_tracking', {})
+    if not hand.get('enabled') or not hand.get('runtime_input', True):
+        return
+    if child not in ('xr-shell-direct', 'xr-system-ui'):
+        return
+    env['XR_INPUT_STATUS_FILE'] = f"/run/user/{profile.get('uid', 1000)}/xr-input-status.json"
+    if child == 'xr-shell-direct':
+        env['XR_HAND_STATE_SOCKET'] = hand['state_socket']
+        env['XR_SESSION_CONTROLS_FILE'] = '/run/xr-session/controls.json'
+    else:
+        env['XR_SYSTEM_CONTROLS_COMMAND'] = json.dumps(['/usr/bin/xr-session', 'controls'])
+
+
 def read_profile(path):
     info = path.stat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
@@ -167,6 +184,9 @@ class DesktopSession:
 
     def spawn(self, argv, environment, name, identity, pass_fds=(), scan=False):
         env = dict(os.environ, **environment)
+        if self.profile['format'] == 'xr-direct-desktop.v1' and name.startswith('native-'):
+            tracking = self.hardware.PROFILE if self.hardware_data is not None else {}
+            direct_input_environment(env, tracking, Path(argv[0]).name)
         if self.hardware_data is not None:
             self.hardware.apply_controller_pose_environment(env, self.hardware_data)
         argv, identity = self.child_command(argv, identity, scan)

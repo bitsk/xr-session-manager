@@ -14,7 +14,18 @@ import time
 
 src = Path(__file__).resolve().parents[1] / 'src'
 sys.path.insert(0, str(src))
-from desktop_session import read_profile
+from desktop_session import direct_input_environment, read_profile
+
+
+hand = dict(enabled=True, state_socket='/run/xr-hand-tracking/state.sock')
+for child in ('xr-shell-direct', 'xr-system-ui', 'xr-window-server'):
+    for tracking in ({}, dict(hand_tracking=dict(hand, runtime_input=False)), dict(hand_tracking=hand)):
+        env = dict(XR_HAND_STATE_SOCKET='/run/inherited.sock')
+        direct_input_environment(env, tracking, child)
+        live = tracking == dict(hand_tracking=hand)
+        assert env.get('XR_HAND_STATE_SOCKET') == (hand['state_socket'] if live and child == 'xr-shell-direct' else None)
+        assert ('XR_SYSTEM_CONTROLS_COMMAND' in env) == (live and child == 'xr-system-ui')
+        assert ('XR_INPUT_STATUS_FILE' in env) == (live and child != 'xr-window-server')
 
 
 def request(path, message):
