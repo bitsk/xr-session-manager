@@ -14,6 +14,8 @@ import socket
 import struct
 import subprocess
 import tempfile
+from concurrent.futures import Future
+from threading import Thread
 import time
 
 MAX_PACKET = 65536
@@ -316,6 +318,7 @@ class Broker:
         from xr_lumen_bluetooth import Bluetooth
         self.bluetooth = Bluetooth()
         self.zhiwei = None
+        self.scan = None
 
     def wm(self, kind, value=None):
         packet = json.loads(run('xr-shellctl', '--socket', self.wm_socket,
@@ -357,9 +360,38 @@ class Broker:
         return {'volume': round(100 * sum(channels) / (65536 * len(channels))), 'mute': device['mute']}
 
     def dispatch(self, request):
+        import xr_system_info as info
         if not isinstance(request, dict) or set(request) - {'action', 'value'}:
             raise ValueError('invalid request')
         action, value = request['action'], request.get('value')
+        if action == 'overview' and value is None:
+            return dict(info.overview(), wireless=self.wivrn is not None)
+        if action == 'versions' and value is None:
+            return info.versions()
+        if action == 'storage' and value in ('start', 'poll'):
+            if value == 'start' and (self.scan is None or self.scan.done()):
+                # Never stall the settings socket while walking a user directory.
+                result = self.scan = Future()
+                def scan():
+                    try:
+                        result.set_result(info.storage_categories())
+                    except Exception:
+                        result.set_exception(ValueError('cannot measure personal files'))
+                Thread(target=scan, daemon=True).start()
+            if self.scan is None:
+                raise ValueError('no active scan')
+            if not self.scan.done():
+                return {'pending': True}
+            return {'totals': self.scan.result()}
+        if action == 'applications':
+            return info.application_page(value)
+        if action == 'preferences':
+            return info.preferences(value)
+        if action == 'taskbar' and value in ('fixed', 'follow'):
+            run('xr-system-ui', 'action', 'taskbar', value, '--socket', self.wm_socket)
+            if self.wm('GetSnapshot').get('taskbar_mode') != value:
+                raise ValueError('taskbar readback mismatch')
+            return value
         if action in ('zhiwei', 'zhiwei_task'):
             if self.zhiwei is None:
                 from xr_zhiwei import Zhiwei
@@ -420,7 +452,7 @@ class Broker:
             snapshot_events = [[seq, outcome] for seq, outcome in state['snapshot_events'][-64:]
                                if type(seq) is int and outcome in
                                ('requested', 'cancelled', 'approved', 'delivered', 'disconnected')]
-            data = dict(presets=state['presets'], skin=state['skin'], saved=self.saved(),
+            data = dict(taskbar=state.get('taskbar_mode'), presets=state['presets'], skin=state['skin'], saved=self.saved(),
                         active_theme=(theme.get('id') if theme else None), controls=controls, levels=levels,
                         device_capability_profile=state.get('device_capability_profile'),
                         horizontal_fov_deg=state.get('horizontal_fov_deg'),
