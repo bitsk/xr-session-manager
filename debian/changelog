@@ -1,3 +1,9 @@
+xr-session-manager (0.3.42+lumen16) unstable; urgency=medium
+
+  * Scope signed DSH maintenance to provisioned headset accounts.
+
+ -- openKylin XR SIG <xr@lists.openkylin.top>  Thu, 17 Dec 2026 15:30:50 +0800
+
 xr-session-manager (0.3.42+lumen15) unstable; urgency=medium
 
   * Own Zhiwei tasks, provider credentials and trusted DSH transactions.

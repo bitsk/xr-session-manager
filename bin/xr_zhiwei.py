@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Settings and package transactions for the managed xros profile."""
-import fcntl
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import socket
 import subprocess
@@ -70,7 +70,7 @@ def installed(package=PACKAGE):
 
 
 class RuntimeUpdate:
-    """Keep package I/O and interactive Polkit authorization off the broker loop."""
+    """Keep the system package transaction off the broker loop."""
 
     def __init__(self):
         current = installed()[0]
@@ -95,73 +95,26 @@ class RuntimeUpdate:
     def run(self, version):
         current = self.state['current']
         result = {'status': 'failed'}
-        guard = None
         try:
-            current, arch = installed()
-            if current is None:
-                result['status'] = 'missing'
-                return
-            import gi
-
-            try:
-                gi.require_version('PackageKitGlib', '1.0')
-            except ValueError:
-                result['status'] = 'service_error'
-                return
-            from gi.repository import PackageKitGlib as Pk, GLib
-
-            client = Pk.Client()
-            client.set_interactive(True)
-
-            def transact(method, *args):
-                # PackageKit flags are bitfields indexed by enum, not enum values.
-                def progress(item, change, _data):
-                    if change == Pk.ProgressType.PERCENTAGE:
-                        with self.lock:
-                            self.state = dict(self.state, percent=item.get_percentage())
-
-                reply = method(*args, None, progress, None)
-                if reply.get_exit_code() != Pk.ExitEnum.SUCCESS:
-                    raise ValueError('package transaction rejected')
-                return reply
-
-            try:
-                transact(client.refresh_cache, True)
-                updates = transact(client.get_updates, 1 << Pk.FilterEnum.ARCH)
-                package = next(
-                    (
-                        p
-                        for p in updates.get_package_array()
-                        if p.get_name() == PACKAGE and p.get_arch() == arch
-                    ),
-                    None,
-                )
-                if package is None:
-                    result['status'] = 'changed' if version else 'no_update'
-                    return
-                candidate = package.get_version()
-                if not re.fullmatch(
-                    r'0\.2\.(?:[2-9]|[1-9]\d+)(?:~rc\.\d+)?(?:[+-][a-zA-Z0-9.+~-]+)?', candidate
-                ):
-                    result['status'] = 'unsupported'
-                    return
-                subprocess.run(['dpkg', '--compare-versions', candidate, 'gt', current], check=True)
-                if version is None:
-                    result = dict(status='available', candidate=candidate)
-                    return
-                if candidate != version:
-                    result['status'] = 'changed'
-                    return
-                guard = os.open('/usr/share/xr-agent-dsh', os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    result['status'] = 'busy'
-                    return
-                transact(client.update_packages, 1 << Pk.TransactionFlagEnum.ONLY_TRUSTED, [package.get_id()])
-                current, _ = installed()
-                if current != version:
+            account = pwd.getpwuid(os.getuid()).pw_name
+            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+                peer.settimeout(300)
+                peer.connect('/run/xr-dsh-maintenance/' + account + '.sock')
+                peer.sendall(json.dumps(dict(version=version)).encode())
+                while True:
+                    packet = peer.recv(4096)
+                    if not packet:
+                        raise ConnectionError('update service disconnected')
+                    reply = json.loads(packet)
+                    if 'status' in reply:
+                        break
+                    with self.lock:
+                        self.state = dict(self.state, percent=reply['percent'])
+            current, _ = installed()
+            if reply['status'] == 'updated':
+                if not version or current != version:
                     raise ValueError('installed package differs')
+                # The DSH executable and profile always run as the desktop user.
                 with tempfile.TemporaryDirectory(dir=os.environ['XDG_RUNTIME_DIR']) as tmp:
                     home = os.path.join(tmp, 'profile')
                     subprocess.run(
@@ -183,16 +136,12 @@ class RuntimeUpdate:
                         capture_output=True,
                         timeout=20,
                     )
-                result['status'] = 'updated'
-            except GLib.Error:
-                result['status'] = 'service_error'
-        except ImportError:
+            result = reply
+        except OSError:
             result['status'] = 'service_error'
-        except (TypeError, ValueError, OSError, subprocess.SubprocessError, KeyError):
+        except (TypeError, ValueError, subprocess.SubprocessError, KeyError):
             result['status'] = 'failed'
         finally:
-            if guard is not None:
-                os.close(guard)
             with self.lock:
                 self.state = dict(result, current=current)
 

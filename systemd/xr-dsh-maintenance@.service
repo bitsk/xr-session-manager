@@ -1,0 +1,15 @@
+[Unit]
+Description=Check or update the trusted DSH runtime for %i
+Requires=xr-dsh-maintenance@%i.socket
+After=xr-dsh-maintenance@%i.socket
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/libexec/xr-session/xr-dsh-maintenance %i
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+UMask=0077

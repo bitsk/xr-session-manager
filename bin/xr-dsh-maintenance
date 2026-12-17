@@ -1,0 +1,91 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""One narrowly scoped PackageKit transaction for a provisioned headset account."""
+import fcntl
+import json
+import os
+import pwd
+import re
+import socket
+import struct
+import subprocess
+import sys
+from xr_zhiwei import installed, PACKAGE
+
+
+def transaction(peer, version):
+    import gi
+
+    gi.require_version('PackageKitGlib', '1.0')
+    from gi.repository import PackageKitGlib as Pk
+
+    current, arch = installed()
+    if current is None:
+        return dict(status='missing')
+    client = Pk.Client()
+    client.set_interactive(False)
+
+    def progress(item, change, _data):
+        if change == Pk.ProgressType.PERCENTAGE:
+            try:
+                peer.send(json.dumps(dict(percent=item.get_percentage())).encode(), socket.MSG_DONTWAIT)
+            except (BlockingIOError, BrokenPipeError, ConnectionResetError):
+                # A closed settings view must not interrupt a package transaction.
+                return
+
+    def transact(method, *args):
+        reply = method(*args, None, progress, None)
+        if reply.get_exit_code() != Pk.ExitEnum.SUCCESS:
+            raise ValueError('PackageKit rejected transaction')
+        return reply
+
+    transact(client.refresh_cache, True)
+    updates = transact(client.get_updates, 1 << Pk.FilterEnum.ARCH)
+    package = next((p for p in updates.get_package_array()
+                    if p.get_name() == PACKAGE and p.get_arch() == arch), None)
+    if package is None:
+        return dict(status='changed' if version else 'no_update')
+    candidate = package.get_version()
+    if not re.fullmatch(r'0\.2\.(?:[2-9]|[1-9]\d+)(?:~rc\.\d+)?(?:[+-][a-zA-Z0-9.+~-]+)?', candidate):
+        return dict(status='unsupported')
+    subprocess.run(['/usr/bin/dpkg', '--compare-versions', candidate, 'gt', current], check=True)
+    if version is None:
+        return dict(status='available', candidate=candidate)
+    if candidate != version:
+        return dict(status='changed')
+    guard = os.open('/usr/share/xr-agent-dsh', os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return dict(status='busy')
+        if installed() != (current, arch):
+            return dict(status='changed')
+        # Package ID and source always come from the system's trusted catalog.
+        transact(client.update_packages, 1 << Pk.TransactionFlagEnum.ONLY_TRUSTED, [package.get_id()])
+        return dict(status='updated' if installed() == (version, arch) else 'failed')
+    finally:
+        os.close(guard)
+
+
+def main():
+    with socket.socket(fileno=3) as listener:
+        peer, _ = listener.accept()
+    with peer:
+        peer.settimeout(5)
+        uid = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+        if uid != pwd.getpwnam(sys.argv[1]).pw_uid:
+            raise PermissionError('account mismatch')
+        raw, _, flags, _ = peer.recvmsg(256)
+        request = json.loads(raw)
+        if flags & socket.MSG_TRUNC or not isinstance(request, dict) or set(request) != {'version'}:
+            raise ValueError('expected one version')
+        version = request['version']
+        if version is not None and (not isinstance(version, str) or not version):
+            raise ValueError('invalid version')
+        result = transaction(peer, version)
+        peer.sendall(json.dumps(result).encode())
+
+
+if __name__ == '__main__':
+    main()

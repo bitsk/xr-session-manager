@@ -224,9 +224,14 @@ the CLI protocol and login before use. The adviser receives only approved
 text and has no spatial bridge. See the [Antigravity headless protocol](https://antigravity.google/docs/cli/headless/).
 
 For managed updates install PackageKit and `gir1.2-packagekitglib-1.0`,
-configure a trusted release source for `xr-dsh-runtime` and provide a
-Polkit agent when required. The broker rechecks the selected package
-version under the distribution upgrade policy. Active workers hold a
+configure a trusted release source for `xr-dsh-runtime`, then provision
+only the intended account with
+`systemctl enable --now xr-dsh-maintenance@ACCOUNT.socket`. This grants that
+account metadata refresh and trusted in-series DSH upgrades. Disable the
+socket to revoke access. The system worker authenticates the peer UID and
+resolves the package, architecture and newer version from PackageKit.
+It accepts no path, URI, command, credentials or other package name.
+The user broker runs post-install DSH verification without privilege. Active workers hold a
 shared lock on the installed profile directory. Installation needs the
 exclusive lock and a successful post-install xros config dump. A failed
 verification requires operator review of the installed version.

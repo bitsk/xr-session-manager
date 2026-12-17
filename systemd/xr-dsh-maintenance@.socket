@@ -1,0 +1,11 @@
+[Unit]
+Description=Managed DSH updates for %i
+
+[Socket]
+ListenSequentialPacket=/run/xr-dsh-maintenance/%i.sock
+SocketUser=%i
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
