@@ -255,3 +255,23 @@ The camera owner applies them and checks the actual QCFT controls. Explicit raw
 diagnostics retain one `phaseN-reference` frame group per phase even before the
 controller SDK locks. These references are marked as not submitted to the SDK;
 control readback alone does not validate physical lamp/exposure alignment.
+
+### Spatial settings management
+
+The private settings socket accepts typed management requests. The broker
+reads application IDs from GIO, device routes from PulseAudio, preferences
+from the active user profile, and portal grants from the session permission
+store. A separate short-lived confirmation binds the selected operation to
+the target and checks it again before acting. System applications cannot
+be removed. A user launcher, matching standalone AppImage in Applications,
+and an installed user Flatpak have distinct removal scopes.
+
+Desktop application handlers require desktop-file-utils. The audio entry
+is only eligible when FFplay is installed. Guest windows require bubblewrap,
+a session bus launcher and Pluma. Only the Wayland socket is bound into the
+private guest runtime. The owner desktop and clipboard remain shared.
+
+Update checks verify the signed xros-apt manifest against the installed
+keyring and verify newer payloads by SHA-256. Whole-system installation
+requires RAUC with a healthy booted root and an inactive bootable slot.
+Device provisioning owns the boot health check and rollback policy.

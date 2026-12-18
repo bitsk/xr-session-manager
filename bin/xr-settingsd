@@ -3,6 +3,7 @@
 """Private, session-scoped settings broker. Only typed, allowlisted controls leave the socket."""
 import argparse
 import dbus
+from gi.repository import GLib
 import contextlib
 import json
 import os
@@ -319,6 +320,7 @@ class Broker:
         self.bluetooth = Bluetooth()
         self.zhiwei = None
         self.scan = None
+        self.management = None
 
     def wm(self, kind, value=None):
         packet = json.loads(run('xr-shellctl', '--socket', self.wm_socket,
@@ -383,6 +385,11 @@ class Broker:
             if not self.scan.done():
                 return {'pending': True}
             return {'totals': self.scan.result()}
+        if action == 'management':
+            from xr_experience import Management
+            if self.management is None:
+                self.management = Management(self)
+            return self.management.dispatch(value)
         if action == 'applications':
             return info.application_page(value)
         if action == 'preferences':
@@ -532,7 +539,7 @@ def main():
                     response = {'ok': True, 'result': broker.dispatch(json.loads(raw))}
                 except (BluetoothRequestError, dbus.DBusException) as exc:
                     response = {'ok': False, 'error': str(exc)[:160]}
-                except (ValueError, TypeError, OSError, KeyError, ImportError, subprocess.SubprocessError):
+                except (ValueError, TypeError, OSError, KeyError, ImportError, subprocess.SubprocessError, GLib.Error):
                     response = {'ok': False, 'error': 'setting unavailable or rejected'}
                 with contextlib.suppress(OSError):
                     peer.sendall(json.dumps(response, allow_nan=False, ensure_ascii=False).encode(errors='replace'))

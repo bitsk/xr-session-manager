@@ -161,12 +161,13 @@ def desktop_id(key):
             and '..' not in key and not key.startswith('xr-synapse-'))
 
 
-def applications():
+def applications(handlers=False):
     from gi.repository import Gio
     for app in Gio.AppInfo.get_all():
         key = app.get_id()
         if (desktop_id(key) and isinstance(app, Gio.DesktopAppInfo)
-                and app.should_show() and not app.get_boolean('Terminal')
+                and (app.should_show() or handlers and key == "org.openkylin.XRPlayer.desktop")
+                and not app.get_boolean('Terminal')
                 and app.get_executable() and app.get_filename() and Path(app.get_filename()).name == key):
             yield key, app
 
@@ -186,7 +187,7 @@ def application_page(value):
     page = value.get('page', 0)
     if type(page) is not int or not 0 <= page < 4096:
         raise ValueError('invalid page')
-    apps = dict(applications())
+    apps = dict(applications(handlers="type" in value))
     key = value.get('id')
     category = value.get('type')
     if key is not None and not desktop_id(key):
@@ -196,7 +197,7 @@ def application_page(value):
             raise ValueError('invalid handler type')
         mime = TYPES[category]
         candidates = {app.get_id() for app in Gio.AppInfo.get_all_for_type(mime)}
-        apps = {k: app for k, app in apps.items() if k in candidates}
+        apps = {k: app for k, app in apps.items() if k in candidates or mime in (app.get_supported_types() or ())}
         if 'set' in value:
             if value['set'] is not True or key not in apps:
                 raise ValueError('unsupported association')

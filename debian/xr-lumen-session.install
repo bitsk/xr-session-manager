@@ -9,3 +9,5 @@ bin/xr-dsh-maintenance usr/libexec/xr-session/
 systemd/xr-dsh-maintenance@.* usr/lib/systemd/system/
 bin/xr_lumen_wivrn.py usr/lib/python3/dist-packages/
 bin/xr_system_info.py usr/lib/python3/dist-packages/
+bin/xr_experience.py usr/lib/python3/dist-packages/
+bin/org.openkylin.XRPlayer.desktop usr/share/applications/

@@ -1,3 +1,10 @@
+xr-session-manager (0.3.42+lumen21) unstable; urgency=medium
+
+  * Manage application permissions, guest windows, signed media and user preferences.
+  * Index application handlers and register installed FFplay for local audio.
+
+ -- openKylin XR SIG <xr@lists.openkylin.top>  Fri, 18 Dec 2026 10:32:12 +0800
+
 xr-session-manager (0.3.42+lumen20) unstable; urgency=medium
 
   * Wire managed optical input to the native Direct desktop.
